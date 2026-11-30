@@ -382,3 +382,14 @@ a.btn { text-decoration: none; color: inherit; display: block; }
 .dup-l.ln4 { border-left-color: var(--l4); } .dup-l.ln5 { border-left-color: var(--l5); } .dup-l.ln1 { border-left-color: var(--l1); }
 .dup-t { flex: 1; min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
 .dup-go { flex: none; opacity: .6; }
+/* เบิกแล้ว */
+.pk-chk { flex-direction: column; gap: 2px; width: 56px; padding: 4px 2px; }
+.pk-chk .box { width: 26px; height: 26px; border: 3px solid var(--muted); border-radius: 7px; }
+.pk-chk small { font-size: 11px; font-weight: 600; }
+.pk-chk b { font-size: 26px; line-height: 1; }
+.pk-body { cursor: pointer; }
+.pk-info { flex: none; margin-left: auto; border: 1px solid var(--line); background: var(--card); border-radius: 8px; padding: 4px 8px; font-size: 16px; }
+.pk-stamp { font-size: 13px; font-weight: 700; color: var(--green); margin-bottom: 2px; }
+.pk-row.done .pk-body { opacity: 1; }
+.pk-row.done .pk-top, .pk-row.done .pk-mid > div { opacity: .55; }
+.pk-f { margin-top: 10px; }

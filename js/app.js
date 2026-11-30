@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261130-0222'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261130-0228'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 var LV_LIST = Object.keys(LEVELS).map(Number).sort(function (a, b) { return b - a; }); // ชั้นบนสุดก่อน (เหมือนแผนผัง)
@@ -2192,16 +2192,27 @@ function rackPickHtml(plan) {
   }).join('');
   return '<div class="rack pick-map">' + rows + rackAxis() + '</div>';
 }
+// PK.done[key] = { at, by } (รุ่นเก่าเก็บเป็นเวลาอย่างเดียว)
+function doneInfo(k) { var d = PK.done[k]; return !d ? null : typeof d === 'object' ? d : { at: d, by: '' }; }
+function toggleDone(k) {
+  if (PK.done[k]) delete PK.done[k]; else PK.done[k] = { at: Date.now(), by: userName() };
+  savePick();
+}
 function pickRowHtml(a, i) {
-  var done = !!PK.done[a.key], p0 = (a.locs && a.locs[0]) || a.parts[0];
+  var di = doneInfo(a.key), done = !!di, p0 = (a.locs && a.locs[0]) || a.parts[0];
+  var f = PK.f || 'all';
+  if ((f === 'todo' && done) || (f === 'done' && !done)) return '';
   var locs = (a.locs || []).map(function (p) { return '<span class="pk-loc ' + lnCls(p) + '">' + esc(p.short || p.loc.replace(/^H9-/, '')) + '</span>'; }).join('');
   return '<div class="pk-row' + (done ? ' done' : '') + '">' +
-    '<button class="pk-chk" data-pkdone="' + esc(a.key) + '" aria-label="หยิบแล้ว">' + (done ? '✔' : (i + 1)) + '</button>' +
-    '<button class="pk-body" data-pki="' + p0.i + '">' +
+    '<button class="pk-chk" data-pkdone="' + esc(a.key) + '" aria-label="' + (done ? 'ยกเลิกเบิกแล้ว' : 'ทำเครื่องหมายเบิกแล้ว') + '">' +
+      (done ? '<b>✓</b><small>เบิกแล้ว</small>' : '<span class="box"></span><small>' + (i + 1) + '</small>') + '</button>' +
+    '<div class="pk-body" data-pkdone="' + esc(a.key) + '">' +
+      (done ? '<div class="pk-stamp">✅ เบิกแล้ว ' + esc(fmtTime(di.at)) + (di.by ? ' · ' + esc(di.by) : '') + '</div>' : '') +
       '<div class="pk-top">' + (locs || '<span class="pk-loc none">รอจัดพื้นที่</span>') + '<span class="pk-need">× ' + esc(fmtQ(a.need)) + ' <small>' + esc(a.unit || '') + '</small></span></div>' +
       '<div class="pk-mid">' + imgTag(partImgId(p0), 160, 'pk-img') + '<div><b>' + esc(p0.code) + '</b> · ' + esc(p0.name) +
-      '<div class="small muted">' + esc(a.comp) + ' · ' + esc(fmtQ(a.per)) + '/ตัว' + (a.locs && a.locs.length > 1 ? ' · มี ' + a.locs.length + ' ช่อง หยิบช่องไหนก็ได้' : '') + '</div></div></div>' +
-    '</button></div>';
+      '<div class="small muted">' + esc(a.comp) + ' · ' + esc(fmtQ(a.per)) + '/ตัว' + (a.locs && a.locs.length > 1 ? ' · มี ' + a.locs.length + ' ช่อง หยิบช่องไหนก็ได้' : '') + '</div></div>' +
+      '<button class="pk-info" data-pki="' + p0.i + '" aria-label="รายละเอียด">🔍</button></div>' +
+    '</div></div>';
 }
 function renderPick() {
   var M = PK.model && WHB && WHB.models[PK.model] ? PK.model : '';
@@ -2225,6 +2236,9 @@ function renderPick() {
       rackPickHtml(plan) +
       '<div class="actions"><button class="btn primary" id="pkScan">📷 สแกนยืนยันที่หยิบ</button></div>' +
       '<div class="actions"><button class="btn" id="pkCsv">⬇️ CSV</button><button class="btn" id="pkReset">↺ เริ่มนับใหม่</button></div></div>' +
+      '<div class="filters pk-f">' + [['all', 'ทั้งหมด ' + n], ['todo', '☐ ยังไม่เบิก ' + (n - dn)], ['done', '✅ เบิกแล้ว ' + dn]].map(function (c) {
+        return '<button class="fchip' + ((PK.f || 'all') === c[0] ? ' active' : '') + '" data-pkf="' + c[0] + '">' + c[1] + '</button>'; }).join('') + '</div>' +
+      ((PK.f === 'todo' && dn === n && n) ? '<div class="msg ok">🎉 เบิกครบทุกรายการแล้ว</div>' : '') +
       '<div id="pkMsg"></div>' +
       (plan.pick.length ? '<div class="count"><span>📍 หยิบจากชั้นวาง H9 (เรียงตามทางเดิน)</span></div>' + plan.pick.map(pickRowHtml).join('') : '') +
       (plan.wait.length ? '<div class="count"><span>⏳ มีใน H9 แต่ยังรอจัดพื้นที่</span></div>' + plan.wait.map(function (a, i) { return pickRowHtml(a, plan.pick.length + i); }).join('') : '') +
@@ -2257,17 +2271,24 @@ function renderPick() {
   if (!M) return;
   var plan2 = pickPlan(M, Math.max(1, +PK.qty || 1));
   Array.prototype.forEach.call(document.querySelectorAll('[data-pkdone]'), function (b) {
-    b.onclick = function () { var k = b.getAttribute('data-pkdone'); if (PK.done[k]) delete PK.done[k]; else PK.done[k] = Date.now(); savePick(); renderPick(); };
+    b.onclick = function (e) {
+      if (e.target.closest('[data-pki]')) return;                   // ปุ่ม 🔍 = ดูรายละเอียด ไม่ติ๊ก
+      var k = b.getAttribute('data-pkdone'), y = window.scrollY; toggleDone(k); renderPick(); window.scrollTo(0, y);
+      if (PK.done[k]) beep(true);
+    };
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-pkf]'), function (b) {
+    b.onclick = function () { PK.f = b.getAttribute('data-pkf'); savePick(); renderPick(); };
   });
   Array.prototype.forEach.call(document.querySelectorAll('[data-pki]'), function (b) {
-    b.onclick = function () { showDetail(PARTS[+b.getAttribute('data-pki')]); };
+    b.onclick = function (e) { e.stopPropagation(); showDetail(PARTS[+b.getAttribute('data-pki')]); };
   });
   $('pkReset').onclick = function () { if (confirm('ล้างที่ติ๊กหยิบไว้ทั้งหมด?')) { PK.done = {}; savePick(); renderPick(); } };
   $('pkCsv').onclick = function () {
     var rows = [['ลำดับ', 'ช่อง', 'รหัส', 'ชื่อ', 'Component (BOM)', 'ต่อ 1 ตัว', 'ต้องหยิบ', 'หน่วย', 'หยิบแล้ว']], n = 0;
     plan2.pick.concat(plan2.wait).forEach(function (a) {
       var p = (a.locs && a.locs[0]) || a.parts[0];
-      rows.push([++n, (a.locs || []).map(function (x) { return x.loc; }).join(' / ') || 'รอจัดพื้นที่', p.code, p.name, a.comp, fmtQ(a.per), fmtQ(a.need), a.unit, PK.done[a.key] ? 'Y' : '']);
+      rows.push([++n, (a.locs || []).map(function (x) { return x.loc; }).join(' / ') || 'รอจัดพื้นที่', p.code, p.name, a.comp, fmtQ(a.per), fmtQ(a.need), a.unit, doneInfo(a.key) ? 'Y ' + fmtTime(doneInfo(a.key).at) + ' ' + doneInfo(a.key).by : '']);
     });
     plan2.other.forEach(function (a) { rows.push(['', 'ไม่มีใน H9', '', a.desc, a.comp, fmtQ(a.per), fmtQ(a.need), a.unit, '']); });
     downloadCsv('pick_' + M + '_x' + PK.qty + '.csv', rows);
@@ -2284,7 +2305,7 @@ function pickScan(text) {
   var items = plan.pick.concat(plan.wait), hit = null;
   if (r) items.forEach(function (a) { if (!hit && a.parts.some(function (p) { return r.parts.indexOf(p) >= 0; })) hit = a; });
   if (!hit) { PK_LAST = { ok: false, text: r ? r.parts[0].code + ' · ' + r.parts[0].name : text }; beep(false); }
-  else { PK.done[hit.key] = Date.now(); savePick(); PK_LAST = { ok: true, a: hit }; beep(true); }
+  else { if (!PK.done[hit.key]) toggleDone(hit.key); PK_LAST = { ok: true, a: hit }; beep(true); }
   if ($('camStatus')) $('camStatus').innerHTML = pickCamStatus();
   return hit ? 'ok' : 'err';
 }
