@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261128-1032'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261130-0222'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 var LV_LIST = Object.keys(LEVELS).map(Number).sort(function (a, b) { return b - a; }); // ชั้นบนสุดก่อน (เหมือนแผนผัง)
@@ -1372,6 +1372,41 @@ function plannedChanges() {
   return ch;
 }
 
+// 🔍 เช็ค Part ซ้ำ (ข้อมูลปัจจุบัน หลังรวมการเปลี่ยนจากเมนูตั้งค่า + Part ใหม่)
+function dupGroups() {
+  function W(v) { return String(v || '').toUpperCase().replace(/[^A-Z0-9ก-๙]/g, ''); }
+  function grp(keyOf, keep) {
+    var m = {}, out = [];
+    PARTS.forEach(function (p) { var k = keyOf(p); if (k) (m[k] = m[k] || []).push(p); });
+    Object.keys(m).forEach(function (k) { var a = m[k]; if (a.length > 1 && (!keep || keep(a))) out.push({ key: k, parts: a.slice().sort(locOrder) }); });
+    return out.sort(function (a, b) { return locOrder(a.parts[0], b.parts[0]); });
+  }
+  function distinct(a, f) { var o = {}; a.forEach(function (p) { o[f(p)] = 1; }); return Object.keys(o).length > 1; }
+  return [
+    { id: 'code', lvl: 'err', t: '❗ รหัสเดียวกันอยู่หลายช่อง', d: '1 Part ควรอยู่ช่องเดียว', g: grp(function (p) { return p.loc ? p.code : ''; }) },
+    { id: 'loc', lvl: 'err', t: '❗ ช่องเดียวมีหลาย Part', d: '1 Location ใส่ได้ 1 Part', g: grp(function (p) { return p.loc; }) },
+    { id: 'spec', lvl: 'warn', t: '⚠️ Spec เดียวกัน แต่คนละรหัส', d: 'ของชิ้นเดียวกันอาจแยกเก็บ 2 ช่อง', g: grp(function (p) { var k = W(p.spec); return k.length >= 4 ? k : ''; }, function (a) { return distinct(a, function (p) { return p.code; }); }) },
+    { id: 'name', lvl: 'info', t: 'ℹ️ ชื่อเหมือนกัน แต่คนละรหัส/Spec', d: 'อาจเป็นคนละรุ่น ตรวจด้วยตา', g: grp(function (p) { return W(p.name); }, function (a) { return distinct(a, function (p) { return W(p.spec) || p.code; }); }) }
+  ];
+}
+function dupCardHtml() {
+  var G = dupGroups(), nErr = 0, nAll = 0;
+  G.forEach(function (x) { nAll += x.g.length; if (x.lvl === 'err') nErr += x.g.length; });
+  var open = S.dupOpen || {};
+  return '<div class="set-card" id="dupCard"><h4>🔍 เช็ค Part ซ้ำ</h4>' +
+    '<div class="msg ' + (nErr ? 'err' : 'ok') + ' small">' + (nErr ? '❗ เจอที่ผิดกติกา ' + nErr + ' กลุ่ม — ควรแก้' : '✅ ไม่มีรหัสซ้ำช่อง และไม่มีช่องที่มี 2 Part') + '</div>' +
+    G.map(function (x) {
+      return '<details class="dup-sec ' + x.lvl + '" data-dup="' + x.id + '"' + (open[x.id] || (x.lvl === 'err' && x.g.length) ? ' open' : '') + '><summary><b>' + x.t + '</b> <span class="dup-n">' + x.g.length + '</span>' +
+        '<div class="small muted">' + x.d + '</div></summary>' +
+        (x.g.length ? x.g.map(function (g) {
+          return '<div class="dup-g">' + g.parts.map(function (p) {
+            return '<button class="dup-p" data-duploc="' + esc(p.loc || '') + '" data-dupcode="' + esc(p.code) + '"><span class="dup-l ' + lnCls(p) + '">' + esc(p.loc ? p.loc.replace(/^H9-/, '') : 'รอจัด') + '</span>' +
+              '<span class="dup-t"><b>' + esc(p.code) + '</b> · ' + esc(p.name) + '<span class="small muted"> ' + esc(p.spec || '') + '</span></span><span class="dup-go">✏️</span></button>';
+          }).join('') + '</div>';
+        }).join('') : '<div class="small muted">ไม่พบ</div>') + '</details>';
+    }).join('') +
+    (nAll ? '<div class="actions"><button class="btn" id="dupCsv">⬇️ Export รายการซ้ำ</button></div>' : '') + '</div>';
+}
 function renderSettings() {
   if (!adminPin()) { setTab('search'); return; }
   var E = S.ed = S.ed || { loc: '', code: '', mode: 'swap', q: '', note: '' };
@@ -1449,7 +1484,7 @@ function renderSettings() {
       (api_ ? '<div class="small muted">ซิงค์ล่าสุด: ' + (ASSIGN.syncedAt ? fmtTime(ASSIGN.syncedAt) : '-') + ' <button class="btn sm" id="setSync">🔄 ซิงค์</button></div>' +
         (syncErr ? '<div class="msg err small">ดึงข้อมูลจาก Google Sheet ไม่สำเร็จ: ' + esc(syncErr) + '</div>' : '') : '') +
       '<div class="small">ผู้แก้ไข: <b>👤 ' + esc(editorBy()) + '</b> <span class="muted">(เปลี่ยนได้ที่ชื่อมุมขวาบน)</span></div></div>' +
-    edit + newList + list +
+    edit + dupCardHtml() + newList + list +
     (api_ ? '<div class="set-card"><h4>🕘 ประวัติการเปลี่ยน</h4><div id="logBox"><button class="btn" id="logLoad">ดูประวัติล่าสุด</button></div></div>' : '') +
     '<details class="set-card"><summary><b>ขั้นสูง</b></summary>' +
       '<label class="small muted">Apps Script URL (/exec) — ว่าง = ใช้ค่าใน js/config.js</label>' +
@@ -1458,6 +1493,23 @@ function renderSettings() {
 
   // ----- ผูกปุ่ม -----
   $('setBack').onclick = function () { setTab('search'); };
+  Array.prototype.forEach.call(document.querySelectorAll('[data-dup]'), function (d) {
+    d.ontoggle = function () { S.dupOpen = S.dupOpen || {}; S.dupOpen[d.getAttribute('data-dup')] = d.open; };
+  });
+  // แตะ Part ในรายการซ้ำ → เปิดช่องนั้นในตัวแก้ด้านบน (เปลี่ยน / เอาออก) · Part ที่รอจัดพื้นที่ → เลือกช่องให้
+  Array.prototype.forEach.call(document.querySelectorAll('[data-dupcode]'), function (b) {
+    b.onclick = function () {
+      var l = b.getAttribute('data-duploc'), c = b.getAttribute('data-dupcode');
+      S.ed = { loc: l, code: l ? '' : c, keep: !l, mode: 'swap', q: '', note: '' };
+      renderSettings(); window.scrollTo(0, 0);
+      setTimeout(function () { var el = $(l ? 'edQ' : 'edLoc'); if (el) el.focus(); }, 50);
+    };
+  });
+  if ($('dupCsv')) $('dupCsv').onclick = function () {
+    var rows = [['ประเภท', 'กลุ่ม', 'Location', 'รหัส', 'ชื่อ', 'Spec']];
+    dupGroups().forEach(function (x) { x.g.forEach(function (g, i) { g.parts.forEach(function (p) { rows.push([x.t.replace(/^\S+\s/, ''), i + 1, p.loc || 'รอจัดพื้นที่', p.code, p.name, p.spec || '']); }); }); });
+    downloadCsv('H9-duplicates-' + nowLocal().slice(0, 10) + '.csv', rows);
+  };
   $('setLock').onclick = function () { setAdminPin(''); setTab('search'); toast('ออกจากเมนูตั้งค่าแล้ว'); };
   if ($('setFlush')) $('setFlush').onclick = function () {
     this.disabled = true;
