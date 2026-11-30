@@ -396,3 +396,14 @@ a.btn { text-decoration: none; color: inherit; display: block; }
 .pkc { background: var(--bg); border-radius: 12px; padding: 10px; margin: 8px 0; }
 .pk-img.big { width: 84px; height: 84px; }
 .btn.danger { background: var(--red); border-color: var(--red); color: #fff; }
+/* เส้นทางเบิกตามล็อก */
+.pk-routehd { align-items: center; gap: 8px; }
+.pk-bay { display: flex; align-items: center; gap: 8px; margin: 14px 0 6px; padding: 6px 10px; border-radius: 10px; background: var(--blue-soft); color: var(--blue); font-size: 14px; flex-wrap: wrap; }
+.pk-bay.done { background: var(--green-soft); color: var(--green); }
+.pk-bayn { flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--blue); color: #fff; font-weight: 700; display: flex; align-items: center; justify-content: center; font-size: 13px; }
+.pk-bay.done .pk-bayn { background: var(--green); }
+.pk-bayc { margin-left: auto; font-weight: 700; }
+.pick-map .rack-row.fsep { margin-top: 8px; }
+.pm-bays, .pm-ax { display: flex; gap: 4px; }
+.pm-bay { flex: 1; display: grid; grid-template-columns: repeat(5, 1fr); gap: 1px; min-width: 0; }
+.pm-ax span { flex: 1; text-align: center; font-size: 11px; font-weight: 700; color: var(--muted); }

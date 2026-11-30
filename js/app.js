@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261130-0232'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261130-0633'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 var LV_LIST = Object.keys(LEVELS).map(Number).sort(function (a, b) { return b - a; }); // ชั้นบนสุดก่อน (เหมือนแผนผัง)
@@ -2144,6 +2144,18 @@ function h9Index() {
   return ix;
 }
 // ระเบิด BOM ของรุ่น × จำนวน → { pick: [...], wait: [...], other: [...] }
+// ---- เส้นทางเดินเบิก: ชั้นวาง 2 โครง (L1–L4 ล่างขึ้นบน, L5–L8 ล่างขึ้นบน) · 1 ล็อก = 5 ช่อง × 4 ชั้น ----
+// เดินโครง L1–L4 ล็อก 1→8 ให้ครบ แล้วต่อโครง L5–L8 ย้อนจากล็อกท้ายกลับมา (งูเลื้อย) · ในล็อกเดียวกัน หยิบชั้นล่างขึ้นบน
+var BAY_W = 5;
+function frameOf(lv) { return lv <= 4 ? 0 : 1; }
+function frameName(f) { return f ? 'L5–L8' : 'L1–L4'; }
+function bayOf(col) { return Math.ceil(col / BAY_W); }
+function bayCols(b) { var a = (b - 1) * BAY_W + 1; return ('0' + a).slice(-2) + '–' + ('0' + (a + BAY_W - 1)).slice(-2); }
+function routeKey(p) {
+  var f = frameOf(p.lv), b = bayOf(p.col), fwd = (PK.dir !== -1) !== (f === 1);   // โครงที่ 2 เดินย้อน
+  var bb = fwd ? b : 100 - b, cc = fwd ? p.col : 100 - p.col;
+  return ((f * 1000 + bb) * 10 + p.lv) * 1000 + cc;
+}
 function pickPlan(model, qty) {
   var rows = WHB && WHB.models[model]; if (!rows) return null;
   var ix = h9Index(), stack = [], agg = {}, order = [];
@@ -2163,12 +2175,12 @@ function pickPlan(model, qty) {
     var a = agg[k]; a.need = Math.round(a.per * qty * 1000) / 1000;
     if (!a.parts) other.push(a);
     else {
-      a.locs = a.parts.filter(function (p) { return p.loc; }).sort(locOrder);
+      a.locs = a.parts.filter(function (p) { return p.loc; }).sort(function (x, y) { return routeKey(x) - routeKey(y); });
       (a.locs.length ? pick : wait).push(a);
     }
   });
   // เส้นทางเดิน: ชั้นล่างขึ้นบน (L1→L8) · ช่อง 01→40
-  pick.sort(function (a, b) { return locOrder(a.locs[0], b.locs[0]); });
+  pick.sort(function (a, b) { return routeKey(a.locs[0]) - routeKey(b.locs[0]); });
   return { pick: pick, wait: wait, other: other };
 }
 function modelList() { return WHB ? Object.keys(WHB.models).sort() : []; }
@@ -2179,18 +2191,43 @@ function suggestModels(q) {
   return a.slice(0, 12);
 }
 function fmtQ(n) { return String(Math.round(n * 1000) / 1000); }
+function pickGroupsHtml(list) {
+  var html = '', last = '', f = PK.f || 'all', idx = 0;
+  var groups = [];
+  list.forEach(function (a) {
+    var p = a.locs[0], k = frameOf(p.lv) + '-' + bayOf(p.col);
+    if (k !== last) { groups.push({ f: frameOf(p.lv), b: bayOf(p.col), items: [] }); last = k; }
+    groups[groups.length - 1].items.push(a);
+  });
+  groups.forEach(function (g, gi) {
+    var dn = g.items.filter(function (a) { return PK.done[a.key]; }).length, rows = '';
+    g.items.forEach(function (a) { rows += pickRowHtml(a, idx++); });
+    if (!rows) return;
+    html += '<div class="pk-bay' + (dn === g.items.length ? ' done' : '') + '"><span class="pk-bayn">' + (gi + 1) + '</span>' +
+      '<b>โครง ' + frameName(g.f) + ' · ล็อก ' + g.b + '</b> <span class="muted">(ช่อง ' + bayCols(g.b) + ')</span>' +
+      '<span class="pk-bayc">' + (dn === g.items.length ? '✅ ครบ' : dn + '/' + g.items.length) + '</span></div>' + rows;
+  });
+  return html;
+}
 function rackPickHtml(plan) {
   var want = {}, got = {};
   plan.pick.forEach(function (a) { a.locs.forEach(function (p) { want[p.loc] = 1; if (PK.done[a.key]) got[p.loc] = 1; }); });
+  // แบ่งเป็นล็อกละ 5 ช่อง (เว้นช่องไฟระหว่างล็อก) · แยกโครง L5–L8 กับ L1–L4
+  var nb = Math.ceil(MAX_COL / BAY_W);
   var rows = LV_LIST.map(function (lv) {
-    var cells = '';
-    for (var c = 1; c <= MAX_COL; c++) {
-      var loc = 'H9-L' + lv + '-' + ('0' + c).slice(-2);
-      cells += '<div class="rc ' + (c > LEVELS[lv] ? 'void' : want[loc] ? (got[loc] ? 'pkd' : 'pk') : '') + '"></div>';
+    var bays = '';
+    for (var bi = 1; bi <= nb; bi++) {
+      var cells = '';
+      for (var c = (bi - 1) * BAY_W + 1; c <= bi * BAY_W; c++) {
+        var loc = 'H9-L' + lv + '-' + ('0' + c).slice(-2);
+        cells += '<div class="rc ' + (c > LEVELS[lv] ? 'void' : want[loc] ? (got[loc] ? 'pkd' : 'pk') : '') + '"></div>';
+      }
+      bays += '<div class="pm-bay">' + cells + '</div>';
     }
-    return '<div class="rack-row"><div class="rack-lv">L' + lv + '</div><div class="rack-cells">' + cells + '</div></div>';
+    return '<div class="rack-row' + (lv === 4 ? ' fsep' : '') + '"><div class="rack-lv">L' + lv + '</div><div class="pm-bays">' + bays + '</div></div>';
   }).join('');
-  return '<div class="rack pick-map">' + rows + rackAxis() + '</div>';
+  var ax = ''; for (var bj = 1; bj <= nb; bj++) ax += '<span>' + bj + '</span>';
+  return '<div class="rack pick-map">' + rows + '<div class="rack-axis"><div></div><div class="pm-ax">' + ax + '</div></div><div class="small muted center">ตัวเลขด้านล่าง = ล็อก (ล็อกละ 5 ช่อง)</div></div>';
 }
 // PK.done[key] = { at, by } (รุ่นเก่าเก็บเป็นเวลาอย่างเดียว)
 function doneInfo(k) { var d = PK.done[k]; return !d ? null : typeof d === 'object' ? d : { at: d, by: '' }; }
@@ -2265,7 +2302,8 @@ function renderPick() {
         return '<button class="fchip' + ((PK.f || 'all') === c[0] ? ' active' : '') + '" data-pkf="' + c[0] + '">' + c[1] + '</button>'; }).join('') + '</div>' +
       ((PK.f === 'todo' && dn === n && n) ? '<div class="msg ok">🎉 เบิกครบทุกรายการแล้ว</div>' : '') +
       '<div id="pkMsg"></div>' +
-      (plan.pick.length ? '<div class="count"><span>📍 หยิบจากชั้นวาง H9 (เรียงตามทางเดิน)</span></div>' + plan.pick.map(pickRowHtml).join('') : '') +
+      (plan.pick.length ? '<div class="count pk-routehd"><span>📍 หยิบจากชั้นวาง H9 — เรียงตามล็อก เดินทางเดียว</span>' +
+        '<button class="btn sm" id="pkDir">⇄ เริ่มจากช่อง ' + (PK.dir === -1 ? '40' : '01') + '</button></div>' + pickGroupsHtml(plan.pick) : '') +
       (plan.wait.length ? '<div class="count"><span>⏳ มีใน H9 แต่ยังรอจัดพื้นที่</span></div>' + plan.wait.map(function (a, i) { return pickRowHtml(a, plan.pick.length + i); }).join('') : '') +
       (plan.other.length ? '<details class="pk-other"><summary>📦 ไม่มีในชั้นวาง H9 ' + plan.other.length + ' รายการ (หยิบที่อื่น)</summary>' +
         plan.other.map(function (a) { return '<div class="pk-o"><b>' + esc(a.comp) + '</b> · ' + esc(a.desc) + '<span>× ' + esc(fmtQ(a.need)) + ' ' + esc(a.unit) + '</span></div>'; }).join('') + '</details>' : '');
@@ -2302,6 +2340,7 @@ function renderPick() {
       if (a) openPickConfirm(a);
     };
   });
+  if ($('pkDir')) $('pkDir').onclick = function () { PK.dir = PK.dir === -1 ? 1 : -1; savePick(); renderPick(); };
   Array.prototype.forEach.call(document.querySelectorAll('[data-pkf]'), function (b) {
     b.onclick = function () { PK.f = b.getAttribute('data-pkf'); savePick(); renderPick(); };
   });
