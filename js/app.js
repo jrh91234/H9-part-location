@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261130-0633'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261130-0642'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 var LV_LIST = Object.keys(LEVELS).map(Number).sort(function (a, b) { return b - a; }); // ชั้นบนสุดก่อน (เหมือนแผนผัง)
@@ -283,6 +283,7 @@ function render() {
 }
 function setTab(t) {
   S.tab = t; render(); window.scrollTo(0, 0);
+  if (t === 'pick' && PK.src === 'job') loadJobs().then(function () { if (S.tab === 'pick') renderPick(); }, function () {});
   if (t === 'pick') { loadWh().then(function () { if (S.tab === 'pick') renderPick(); }, function () { if (S.tab === 'pick') renderPick(); }); loadWhImg().catch(function () {}); }
 }
 
@@ -2276,9 +2277,135 @@ function pickRowHtml(a, i) {
       '<button class="pk-info" data-pki="' + p0.i + '" aria-label="รายละเอียด">🔍</button></div>' +
     '</div></div>';
 }
+// ---- 📋 ดึง Job order จากระบบ Job-order-tracking (ชีท Plan ที่ Publish เป็น CSV) ----
+var JOB_CSV = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vRlXWxz5TKmlYhh7oxo3Fz2KgWK36xlJD8k9NTNK6XUFs5c1RRnYIkAYizQUzJHJofOGFAQaVvy47gT/pub?output=csv&gid=1416776201';
+var JOBS = jget('h9pl_jobs'), jobLoading = null, jobErr = '';
+function parseCsv(t) {
+  var rows = [], row = [], f = '', q = false;
+  for (var i = 0; i < t.length; i++) {
+    var c = t[i];
+    if (q) { if (c === '"') { if (t[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += c; }
+    else if (c === '"') q = true;
+    else if (c === ',') { row.push(f); f = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && t[i + 1] === '\n') i++; row.push(f); rows.push(row); row = []; f = ''; }
+    else f += c;
+  }
+  if (f !== '' || row.length) { row.push(f); rows.push(row); }
+  return rows;
+}
+function jobsFromCsv(t) {
+  var rows = parseCsv(t).filter(function (r) { return r.some(function (x) { return String(x).trim(); }); });
+  if (!rows.length) return [];
+  var h = rows[0].map(function (x) { return String(x).trim(); }), L = h.map(function (x) { return x.toLowerCase(); });
+  function col(exact, sub) {
+    for (var i = 0; i < h.length; i++) if (exact.some(function (e) { return h[i] === e; })) return i;
+    for (var j = 0; j < L.length; j++) if (sub.some(function (e) { return L[j].indexOf(e) >= 0; })) return j;
+    return -1;
+  }
+  var cJob = col([], ['job order no', 'job order', 'job no', 'หมายเลขกำกับงาน']), cModel = col(['Order model'], ['order model', 'model']);
+  var cPlan = col([], ['plan จำนวน', 'plan']), cAct = col(['Actual'], ['actual']), cDate = col(['Date'], ['date', 'วันที่']);
+  var cScan = L.findIndex ? L.findIndex(function (k) { k = k.replace(/\s/g, ''); return k.indexOf('actualscan') >= 0 || k.indexOf('barcodeactual') >= 0 || k.indexOf('ยอดแสกน') >= 0; }) : -1;
+  var cSt = L.indexOf('status'); if (cSt < 0) cSt = L.indexOf('สถานะ');
+  if (cJob < 0 || cModel < 0) throw new Error('ไม่พบคอลัมน์ Job order / Order model');
+  function num(v) { return parseInt(String(v || '').replace(/,/g, ''), 10) || 0; }
+  return rows.slice(1).map(function (r) {
+    var plan = num(r[cPlan]), act = Math.max(cAct >= 0 ? num(r[cAct]) : 0, cScan >= 0 ? num(r[cScan]) : 0);
+    var st = cSt >= 0 ? String(r[cSt] || '').trim().toLowerCase() : '';
+    return { no: String(r[cJob] || '').trim(), model: String(r[cModel] || '').trim(), plan: plan, act: act, date: cDate >= 0 ? String(r[cDate] || '').trim() : '',
+      closed: /^(closed?|archived?)$/.test(st) || (plan > 0 && act >= plan) };
+  }).filter(function (j) { return j.no && j.model; });
+}
+function loadJobs(force) {
+  if (jobLoading) return jobLoading;
+  if (!force && JOBS && Date.now() - JOBS.at < 10 * 60 * 1000) return Promise.resolve(JOBS);
+  jobLoading = fetch(JOB_CSV + '&_t=' + Date.now()).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }).then(function (t) {
+    JOBS = { at: Date.now(), list: jobsFromCsv(t) }; jset('h9pl_jobs', JOBS); jobErr = ''; return JOBS;
+  }).catch(function (e) { jobErr = String(e && e.message || e); throw e; }).then(function (v) { jobLoading = null; return v; }, function (e) { jobLoading = null; throw e; });
+  return jobLoading;
+}
+// ชื่อรุ่นใน Job order กับชื่อชีท BOM เขียนไม่เหมือนกันเป๊ะ (Q03 ↔ QO3, / ↔ -) → เทียบแบบหลวม
+function mkey(s) { return wkey(s).replace(/O/g, '0'); }
+function bomModelFor(name) {
+  var k = mkey(name); if (!k || !WHB) return '';
+  var list = modelList(), hit = list.filter(function (m) { return mkey(m) === k; })[0];
+  if (hit) return hit;
+  var pre = list.filter(function (m) { var x = mkey(m); return x.indexOf(k) === 0 || k.indexOf(x) === 0; });
+  pre.sort(function (a, b) { return Math.abs(mkey(a).length - k.length) - Math.abs(mkey(b).length - k.length); });
+  return pre[0] || '';
+}
+function jobFind(q) {
+  var list = (JOBS && JOBS.list) || [], Q = mkey(q);
+  var a = list.filter(function (j) { return !Q || mkey(j.no).indexOf(Q) >= 0 || mkey(j.model).indexOf(Q) >= 0; });
+  a.sort(function (x, y) { return (x.closed ? 1 : 0) - (y.closed ? 1 : 0) || String(y.no).localeCompare(String(x.no)); });
+  return a.slice(0, 40);
+}
+function jobPickHtml() {
+  var q = PK.jq || '', list = jobFind(q), showClosed = !!PK.jclosed;
+  var open = list.filter(function (j) { return showClosed || !j.closed; });
+  return '<div class="search"><div class="search-wrap">' +
+      '<input id="pkJob" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Job order / รุ่น เช่น SCDD2025" value="' + esc(q) + '">' +
+      '<button class="clear' + (q ? '' : ' hidden') + '" id="pkJClr" aria-label="ล้าง">✕</button></div>' +
+      '<button class="scan-btn" id="pkJCam">📷</button></div>' +
+    '<div class="small muted pk-src">Job order จากระบบ Job-order-tracking · ' + (JOBS ? JOBS.list.length + ' Job · อัปเดต ' + fmtTime(JOBS.at) : (jobLoading ? 'กำลังโหลด…' : 'ยังไม่ได้โหลด')) +
+      (jobErr ? ' · <span style="color:var(--red)">โหลดไม่ได้: ' + esc(jobErr) + '</span>' : '') + ' <button class="linkbtn" id="pkJReload">🔄 โหลดใหม่</button>' +
+      ' · <label><input type="checkbox" id="pkJClosed"' + (showClosed ? ' checked' : '') + '> แสดง Job ที่ปิด/ครบแล้ว</label></div>' +
+    (!JOBS ? '<div class="msg idle">' + (jobLoading ? '⏳ กำลังโหลด Job order…' : 'ยังไม่มีรายการ Job order — ต่อเน็ตแล้วกด 🔄 โหลดใหม่') + '</div>' :
+      open.length ? open.map(function (j) {
+        var bm = bomModelFor(j.model), left = Math.max(0, j.plan - j.act);
+        return '<button class="sug job-row' + (j.closed ? ' dim' : '') + '" data-job="' + esc(j.no) + '"><div><b>' + esc(j.no) + '</b> ' + (j.closed ? '<span class="tag">ปิด/ครบ</span>' : '') + '</div>' +
+          '<div>' + esc(j.model) + ' · Plan <b>' + j.plan + '</b>' + (j.act ? ' · ผลิตแล้ว ' + j.act + ' · เหลือ <b>' + left + '</b>' : '') + (j.date ? ' <span class="small muted">' + esc(j.date) + '</span>' : '') + '</div>' +
+          '<div class="small ' + (bm ? 'muted' : '') + '" style="' + (bm ? '' : 'color:var(--amber)') + '">' + (bm ? 'BOM: ' + esc(bm) : '⚠️ ไม่พบรุ่นนี้ใน BOM — เลือกรุ่นเองได้') + '</div></button>';
+      }).join('') : '<div class="msg warn">ไม่พบ Job order ที่ตรงกับ “' + esc(q) + '”</div>');
+}
+function useJob(no) {
+  var j = ((JOBS && JOBS.list) || []).filter(function (x) { return x.no === no; })[0]; if (!j) return;
+  var bm = bomModelFor(j.model), left = Math.max(0, j.plan - j.act);
+  PK.job = { no: j.no, model: j.model, plan: j.plan, act: j.act };
+  if (bm !== PK.model) PK.done = {};
+  PK.model = bm; PK.qty = left || j.plan || 1; PK.src = 'job'; savePick(); renderPick();
+  if (!bm) toast('ไม่พบรุ่น ' + j.model + ' ใน BOM — พิมพ์เลือกรุ่นเอง', 3500);
+}
+function bindPickSrc() {
+  Array.prototype.forEach.call(document.querySelectorAll('[data-pksrc]'), function (b) {
+    b.onclick = function () {
+      PK.src = b.getAttribute('data-pksrc'); savePick(); renderPick();
+      if (PK.src === 'job') loadJobs().then(function () { if (S.tab === 'pick') renderPick(); }, function () { if (S.tab === 'pick') renderPick(); });
+    };
+  });
+}
+function bindJobPick() {
+  var ji = $('pkJob');
+  ji.oninput = function () {
+    PK.jq = ji.value; savePick(); var pos = ji.selectionStart; renderPick();
+    var n = $('pkJob'); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch (e) { /* ok */ } }
+  };
+  ji.onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); var a = jobFind(ji.value).filter(function (j) { return PK.jclosed || !j.closed; }); if (a.length === 1) useJob(a[0].no); } };
+  $('pkJClr').onclick = function () { PK.jq = ''; savePick(); renderPick(); };
+  $('pkJCam').onclick = function () {
+    openCameraScanner(function (t) {
+      var a = jobFind(t); PK.jq = a.length ? t.trim() : t.trim(); savePick();
+      if (a.length === 1) useJob(a[0].no); else renderPick();
+    }, { title: 'สแกน Job order' });
+  };
+  $('pkJReload').onclick = function () {
+    loadJobs(true).then(function () { toast('โหลด Job order แล้ว'); }, function () { toast('โหลด Job order ไม่ได้ — ใช้ข้อมูลเดิมในเครื่อง', 3000); }).then(function () { if (S.tab === 'pick') renderPick(); });
+    renderPick();
+  };
+  $('pkJClosed').onchange = function () { PK.jclosed = this.checked; savePick(); renderPick(); };
+  Array.prototype.forEach.call(document.querySelectorAll('[data-job]'), function (b) { b.onclick = function () { useJob(b.getAttribute('data-job')); }; });
+}
 function renderPick() {
   var M = PK.model && WHB && WHB.models[PK.model] ? PK.model : '';
-  var head = '<div class="search"><div class="search-wrap">' +
+  var src = PK.src === 'job' ? 'job' : 'model';
+  var seg = '<div class="seg pk-srcseg"><button data-pksrc="model" class="' + (src === 'model' ? 'active' : '') + '">🔎 ค้นจากรุ่น</button>' +
+    '<button data-pksrc="job" class="' + (src === 'job' ? 'active' : '') + '">📋 จาก Job order</button></div>';
+  if (src === 'job' && !PK.job) {
+    $('main').innerHTML = seg + jobPickHtml(); bindPickSrc(); bindJobPick(); return;
+  }
+  var jobCard = src === 'job' && PK.job ? '<div class="pk-job"><div class="pk-jobt"><div><span class="small muted">📋 Job order</span> <b>' + esc(PK.job.no) + '</b></div>' +
+    '<div class="small">รุ่นใน Job: ' + esc(PK.job.model) + ' · Plan ' + PK.job.plan + (PK.job.act ? ' · ผลิตแล้ว ' + PK.job.act + ' → เบิกส่วนที่เหลือ' : '') + '</div></div>' +
+    '<button class="btn sm" id="pkJChange">เปลี่ยน Job</button></div>' : '';
+  var head = seg + jobCard + '<div class="search"><div class="search-wrap">' +
       '<input id="pkModel" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="พิมพ์รุ่น เช่น QO3-250EZ30" value="' + esc(PK.model || '') + '">' +
       '<button class="clear' + (PK.model ? '' : ' hidden') + '" id="pkClr" aria-label="ล้าง">✕</button></div>' +
       '<div class="pk-qty"><input id="pkQty" type="number" inputmode="numeric" min="1" value="' + esc(PK.qty || 1) + '"><span>ตัว</span></div></div>' +
@@ -2291,7 +2418,7 @@ function renderPick() {
   else {
     var plan = pickPlan(M, Math.max(1, +PK.qty || 1)), n = plan.pick.length + plan.wait.length;
     var dn = plan.pick.concat(plan.wait).filter(function (a) { return PK.done[a.key]; }).length, pct = n ? Math.round(dn / n * 100) : 0;
-    body = '<div class="ck-prog pk-sum"><div class="pk-title"><b>' + esc(M) + '</b> × ' + esc(PK.qty) + ' ตัว</div>' +
+    body = '<div class="ck-prog pk-sum"><div class="pk-title">' + (src === 'job' && PK.job ? '<span class="small muted">' + esc(PK.job.no) + '</span><br>' : '') + '<b>' + esc(M) + '</b> × ' + esc(PK.qty) + ' ตัว</div>' +
       '<div class="ck-bar"><i class="ok" style="width:' + pct + '%"></i></div>' +
       '<div class="ck-nums"><span>หยิบแล้ว <b>' + dn + '</b>/' + n + ' รายการ</span><span>📍 ' + plan.pick.length + ' จากชั้นวาง</span>' +
         (plan.wait.length ? '<span>⏳ รอจัดพื้นที่ ' + plan.wait.length + '</span>' : '') + '</div>' +
@@ -2309,8 +2436,10 @@ function renderPick() {
         plan.other.map(function (a) { return '<div class="pk-o"><b>' + esc(a.comp) + '</b> · ' + esc(a.desc) + '<span>× ' + esc(fmtQ(a.need)) + ' ' + esc(a.unit) + '</span></div>'; }).join('') + '</details>' : '');
   }
   $('main').innerHTML = head + body;
+  bindPickSrc();
+  if ($('pkJChange')) $('pkJChange').onclick = function () { PK.job = null; savePick(); renderPick(); };
   var mi = $('pkModel'), sug = $('pkSug');
-  function pickModel(m) { if (m !== PK.model) PK.done = {}; PK.model = m; savePick(); renderPick(); }
+  function pickModel(m) { if (m !== PK.model) PK.done = {}; PK.model = m; if (src === 'model') PK.job = null; savePick(); renderPick(); }
   mi.oninput = function () {
     $('pkClr').classList.toggle('hidden', !mi.value);
     sug.innerHTML = suggestModels(mi.value).map(function (m) {
