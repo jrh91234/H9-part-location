@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261130-0936'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261130-1036'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 var LV_LIST = Object.keys(LEVELS).map(Number).sort(function (a, b) { return b - a; }); // ชั้นบนสุดก่อน (เหมือนแผนผัง)
@@ -1374,6 +1374,89 @@ function plannedChanges() {
 }
 
 // 🔍 เช็ค Part ซ้ำ (ข้อมูลปัจจุบัน หลังรวมการเปลี่ยนจากเมนูตั้งค่า + Part ใหม่)
+// ======== ⬇️ Export Excel (.xlsx) — เขียนไฟล์เอง ไม่ต้องโหลดไลบรารี (zip แบบไม่บีบอัด) ========
+var CRC_T = (function () { var t = [], c; for (var n = 0; n < 256; n++) { c = n; for (var k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(u8) { var c = 0xFFFFFFFF; for (var i = 0; i < u8.length; i++) c = CRC_T[(c ^ u8[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+function zipStore(files) {   // files: [{ name, data: Uint8Array }]
+  var enc = new TextEncoder(), parts = [], central = [], off = 0;
+  function u16(v) { return [v & 255, (v >>> 8) & 255]; }
+  function u32(v) { return [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255]; }
+  files.forEach(function (f) {
+    var nm = enc.encode(f.name), crc = crc32(f.data), n = f.data.length;
+    var lh = [].concat([0x50, 0x4b, 3, 4], u16(20), u16(0x0800), u16(0), u16(0), u16(0x21), u32(crc), u32(n), u32(n), u16(nm.length), u16(0));
+    parts.push(new Uint8Array(lh), nm, f.data);
+    central.push(new Uint8Array([].concat([0x50, 0x4b, 1, 2], u16(20), u16(20), u16(0x0800), u16(0), u16(0), u16(0x21), u32(crc), u32(n), u32(n), u16(nm.length), u16(0), u16(0), u16(0), u16(0), u32(0), u32(off))), nm);
+    off += lh.length + nm.length + n;
+  });
+  var csz = 0; central.forEach(function (c) { csz += c.length; });
+  var end = new Uint8Array([].concat([0x50, 0x4b, 5, 6], u16(0), u16(0), u16(files.length), u16(files.length), u32(csz), u32(off), u16(0)));
+  return new Blob(parts.concat(central, [end]), { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+}
+function xmlEsc(v) { return String(v == null ? '' : v).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, ''); }
+function colName(i) { var s = ''; i++; while (i) { var m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; }
+// sheets: [{ name, rows: [[...]], widths: [..] }] · แถวแรก = หัวตาราง (ตัวหนา ตรึงไว้ มีตัวกรอง)
+function xlsxBlob(sheets) {
+  var enc = new TextEncoder(), files = [];
+  function add(name, str) { files.push({ name: name, data: enc.encode(str) }); }
+  var H = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+  add('[Content_Types].xml', H + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>' +
+    '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' +
+    sheets.map(function (s, i) { return '<Override PartName="/xl/worksheets/sheet' + (i + 1) + '.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'; }).join('') + '</Types>');
+  add('_rels/.rels', H + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>');
+  add('xl/workbook.xml', H + '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>' +
+    sheets.map(function (s, i) { return '<sheet name="' + xmlEsc(s.name.slice(0, 31)) + '" sheetId="' + (i + 1) + '" r:id="rId' + (i + 1) + '"/>'; }).join('') + '</sheets>' +
+    '<definedNames>' + sheets.map(function (s, i) { return '<definedName name="_xlnm._FilterDatabase" localSheetId="' + i + '" hidden="1">\'' + xmlEsc(s.name.slice(0, 31)) + '\'!$A$1:$' + colName(s.rows[0].length - 1) + '$' + s.rows.length + '</definedName>'; }).join('') + '</definedNames></workbook>');
+  add('xl/_rels/workbook.xml.rels', H + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    sheets.map(function (s, i) { return '<Relationship Id="rId' + (i + 1) + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet' + (i + 1) + '.xml"/>'; }).join('') +
+    '<Relationship Id="rId' + (sheets.length + 1) + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>');
+  add('xl/styles.xml', H + '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts>' +
+    '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1F5FBF"/></patternFill></fill></fills>' +
+    '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+    '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/></cellXfs>' +
+    '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>');
+  sheets.forEach(function (s, si) {
+    var last = colName(s.rows[0].length - 1);
+    var body = s.rows.map(function (r, ri) {
+      return '<row r="' + (ri + 1) + '">' + r.map(function (v, ci) {
+        var ref = colName(ci) + (ri + 1), st = ri === 0 ? ' s="1"' : '';
+        if (typeof v === 'number' && isFinite(v)) return '<c r="' + ref + '"' + st + '><v>' + v + '</v></c>';
+        if (v == null || v === '') return ri === 0 ? '<c r="' + ref + '"' + st + '/>' : '';
+        return '<c r="' + ref + '" t="inlineStr"' + st + '><is><t xml:space="preserve">' + xmlEsc(v) + '</t></is></c>';
+      }).join('') + '</row>';
+    }).join('');
+    add('xl/worksheets/sheet' + (si + 1) + '.xml', H + '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>' +
+      '<cols>' + s.rows[0].map(function (_, ci) { return '<col min="' + (ci + 1) + '" max="' + (ci + 1) + '" width="' + ((s.widths && s.widths[ci]) || 14) + '" customWidth="1"/>'; }).join('') + '</cols>' +
+      '<sheetData>' + body + '</sheetData><autoFilter ref="A1:' + last + s.rows.length + '"/></worksheet>');
+  });
+  return zipStore(files);
+}
+function downloadBlob(name, blob) {
+  var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); document.body.removeChild(a); }, 1500);
+}
+// ข้อมูล Location + Part ปัจจุบัน (รวมการเปลี่ยนจากเมนูตั้งค่า + Part ใหม่)
+function exportLocationsXlsx() {
+  function chg(p) { return p && p.loc !== p.loc0 && !p.isNew ? (p.loc0 || 'รอจัดพื้นที่') : ''; }
+  var s1 = [['Location', 'ชั้น', 'ช่อง', 'โครง', 'ล็อก', 'Line', 'รหัส Part', 'Specification', 'ชื่อ', 'กลุ่ม Part', 'Data Status', 'สถานะช่อง', 'เดิมตาม Excel', 'แก้โดย', 'เวลาแก้', 'หมายเหตุ']];
+  ALL_LOCS.forEach(function (l) {
+    var m = l.match(/L(\d+)-(\d+)/), lv = +m[1], col = +m[2], p = byLoc[l], a = ASSIGN.rows[l] || {};
+    var ex = PARTS.filter(function (x) { return x.loc0 === l; })[0];
+    s1.push([l, lv, col, frameName(frameOf(lv)), bayOf(col), p ? 'Line ' + p.line : '', p ? p.code : '', p ? p.spec || '' : '', p ? p.name : '', p ? p.grp || '' : '', p ? p.st || '' : '',
+      p ? (p.isNew ? 'Part ใหม่' : 'มี Part') : 'ว่าง', ASSIGN.rows[l] ? (ex ? ex.code : 'ว่าง') : '', a.by || '', a.at ? String(a.at).replace('T', ' ').slice(0, 16) : '', a.note || (p && p.note) || '']);
+  });
+  var s2 = [['รหัส Part', 'Specification', 'ชื่อ', 'Location', 'ชั้น', 'ช่อง', 'Line', 'กลุ่ม Part', 'Data Status', 'ย้ายจาก (Excel)', 'หมายเหตุ']];
+  PARTS.slice().sort(locOrder).forEach(function (p) {
+    s2.push([p.code, p.spec || '', p.name, p.loc || 'รอจัดพื้นที่', p.loc ? p.lv : '', p.loc ? p.col : '', 'Line ' + p.line, p.grp || '', p.isNew ? 'Part ใหม่ (แจ้งในแอป)' : p.st || '', chg(p), p.note || '']);
+  });
+  var used = ALL_LOCS.filter(function (l) { return byLoc[l]; }).length, wait = PARTS.filter(function (p) { return !p.loc; }).length;
+  var s3 = [['หัวข้อ', 'จำนวน'], ['ช่องทั้งหมด', ALL_LOCS.length], ['ช่องที่มี Part', used], ['ช่องว่าง', ALL_LOCS.length - used], ['Part ทั้งหมด', PARTS.length], ['Part ที่มี Location', PARTS.length - wait], ['รอจัดพื้นที่', wait],
+    ['ช่องที่เปลี่ยนจาก Excel', Object.keys(ASSIGN.rows || {}).length], ['Export เมื่อ', nowLocal().replace('T', ' ').slice(0, 16)], ['Export โดย', userName()], ['ซิงค์ Google Sheet ล่าสุด', ASSIGN.syncedAt ? fmtTime(ASSIGN.syncedAt) : '-']];
+  downloadBlob('H9-locations-' + nowLocal().slice(0, 10) + '.xlsx', xlsxBlob([
+    { name: 'Location ทั้งหมด', rows: s1, widths: [12, 6, 6, 9, 6, 8, 14, 18, 36, 22, 12, 11, 14, 12, 16, 24] },
+    { name: 'Part ทั้งหมด', rows: s2, widths: [14, 18, 36, 13, 6, 6, 8, 22, 18, 14, 24] },
+    { name: 'สรุป', rows: s3, widths: [26, 18] }
+  ]));
+}
 function dupGroups() {
   function W(v) { return String(v || '').toUpperCase().replace(/[^A-Z0-9ก-๙]/g, ''); }
   function grp(keyOf, keep) {
@@ -1485,7 +1568,10 @@ function renderSettings() {
       (api_ ? '<div class="small muted">ซิงค์ล่าสุด: ' + (ASSIGN.syncedAt ? fmtTime(ASSIGN.syncedAt) : '-') + ' <button class="btn sm" id="setSync">🔄 ซิงค์</button></div>' +
         (syncErr ? '<div class="msg err small">ดึงข้อมูลจาก Google Sheet ไม่สำเร็จ: ' + esc(syncErr) + '</div>' : '') : '') +
       '<div class="small">ผู้แก้ไข: <b>👤 ' + esc(editorBy()) + '</b> <span class="muted">(เปลี่ยนได้ที่ชื่อมุมขวาบน)</span></div></div>' +
-    edit + dupCardHtml() + newList + list +
+    edit +
+    '<div class="set-card"><h4>⬇️ Export ข้อมูล Location / Part</h4><div class="small muted">ไฟล์ Excel (.xlsx) 3 ชีท: Location ทั้งหมด ' + ALL_LOCS.length + ' ช่อง (รวมช่องว่าง) · Part ทั้งหมด ' + PARTS.length + ' รายการ (รวมรอจัดพื้นที่) · สรุป — ข้อมูลปัจจุบันรวมการเปลี่ยนช่องแล้ว</div>' +
+      '<div class="actions"><button class="btn primary" id="xlsxExp">⬇️ Export Excel</button></div></div>' +
+    dupCardHtml() + newList + list +
     (api_ ? '<div class="set-card"><h4>🕘 ประวัติการเปลี่ยน</h4><div id="logBox"><button class="btn" id="logLoad">ดูประวัติล่าสุด</button></div></div>' : '') +
     '<details class="set-card"><summary><b>ขั้นสูง</b></summary>' +
       '<label class="small muted">Apps Script URL (/exec) — ว่าง = ใช้ค่าใน js/config.js</label>' +
@@ -1506,6 +1592,7 @@ function renderSettings() {
       setTimeout(function () { var el = $(l ? 'edQ' : 'edLoc'); if (el) el.focus(); }, 50);
     };
   });
+  $('xlsxExp').onclick = function () { try { exportLocationsXlsx(); toast('กำลังดาวน์โหลดไฟล์ Excel'); } catch (e) { toast('Export ไม่สำเร็จ: ' + e.message, 4000); } };
   if ($('dupCsv')) $('dupCsv').onclick = function () {
     var rows = [['ประเภท', 'กลุ่ม', 'Location', 'รหัส', 'ชื่อ', 'Spec']];
     dupGroups().forEach(function (x) { x.g.forEach(function (g, i) { g.parts.forEach(function (p) { rows.push([x.t.replace(/^\S+\s/, ''), i + 1, p.loc || 'รอจัดพื้นที่', p.code, p.name, p.spec || '']); }); }); });
