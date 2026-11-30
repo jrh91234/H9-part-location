@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261130-0650'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261130-0936'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 var LV_LIST = Object.keys(LEVELS).map(Number).sort(function (a, b) { return b - a; }); // ชั้นบนสุดก่อน (เหมือนแผนผัง)
@@ -2093,9 +2093,20 @@ function bomLevel(v) {
   if (typeof v === 'number') return v % 1 ? Math.round((v % 1) * 10) : v;
   var m = String(v || '').match(/(\d+)\s*$/); return m ? +m[1] : NaN;
 }
+// เช็คว่าชีท BOM ของ WHSYS ถูกแก้หรือยัง (checkVersion = เวลาแก้ไขล่าสุดของไฟล์ ตอบเร็ว) → แก้แล้วค่อยโหลด BOM ใหม่ทั้งก้อน
+function whVersion() {
+  return fetch(WH_API + '?action=checkVersion&t=' + Date.now()).then(function (r) { return r.json(); }).then(function (j) { return j && j.lastUpdated || 0; });
+}
 function loadWh(force) {
   if (whLoading) return whLoading;
-  if (!force && WHB && Date.now() - WHB.at < 6 * 3600 * 1000) return Promise.resolve(WHB);
+  if (!force && WHB && WHB.ver) {
+    whLoading = whVersion().then(function (v) {
+      whLoading = null;
+      return v && v !== WHB.ver ? loadWh(true) : (WHB.checked = Date.now(), WHB);
+    }, function () { whLoading = null; return WHB; });          // ออฟไลน์ → ใช้ของเดิมในเครื่อง
+    return whLoading;
+  }
+  var verP = whVersion().catch(function () { return 0; });
   whLoading = fetch(WH_API + '?action=getBOM&t=' + Date.now()).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(function (j) {
     var models = {};
     Object.keys(j.data || {}).forEach(function (name) {
@@ -2109,8 +2120,10 @@ function loadWh(force) {
       }
       if (out.length) models[name] = out;
     });
-    WHB = { at: Date.now(), models: models }; jset('h9pl_whbom', WHB); whErr = '';
-    return WHB;
+    return verP.then(function (ver) {
+      WHB = { at: Date.now(), ver: ver, models: models }; jset('h9pl_whbom', WHB); whErr = '';
+      return WHB;
+    });
   }).catch(function (e) { whErr = String(e && e.message || e); throw e; }).then(function (v) { whLoading = null; return v; }, function (e) { whLoading = null; throw e; });
   return whLoading;
 }
