@@ -393,3 +393,6 @@ a.btn { text-decoration: none; color: inherit; display: block; }
 .pk-row.done .pk-body { opacity: 1; }
 .pk-row.done .pk-top, .pk-row.done .pk-mid > div { opacity: .55; }
 .pk-f { margin-top: 10px; }
+.pkc { background: var(--bg); border-radius: 12px; padding: 10px; margin: 8px 0; }
+.pk-img.big { width: 84px; height: 84px; }
+.btn.danger { background: var(--red); border-color: var(--red); color: #fff; }

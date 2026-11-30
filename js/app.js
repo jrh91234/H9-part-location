@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261130-0228'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261130-0232'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 var LV_LIST = Object.keys(LEVELS).map(Number).sort(function (a, b) { return b - a; }); // ชั้นบนสุดก่อน (เหมือนแผนผัง)
@@ -2198,6 +2198,31 @@ function toggleDone(k) {
   if (PK.done[k]) delete PK.done[k]; else PK.done[k] = { at: Date.now(), by: userName() };
   savePick();
 }
+// ยืนยันก่อนทำเครื่องหมาย: กด "ยืนยันเบิกแล้ว" หรือสแกน QR ของ Part นั้น · ยกเลิกก็ต้องยืนยัน
+function openPickConfirm(a) {
+  var p0 = (a.locs && a.locs[0]) || a.parts[0], di = doneInfo(a.key), y = window.scrollY;
+  function finish(ok) { closeModal(); renderPick(); window.scrollTo(0, y); if (ok) beep(true); }
+  var where = (a.locs || []).map(function (p) { return '<span class="pk-loc ' + lnCls(p) + '">' + esc(p.loc.replace(/^H9-/, '')) + '</span>'; }).join(' ') || '<span class="pk-loc none">รอจัดพื้นที่</span>';
+  openModal('<h3>' + (di ? '↩ ยกเลิก "เบิกแล้ว"?' : '✅ ยืนยันเบิก Part นี้') + '</h3>' +
+    '<div class="pkc"><div class="pk-top">' + where + '<span class="pk-need">× ' + esc(fmtQ(a.need)) + ' <small>' + esc(a.unit || '') + '</small></span></div>' +
+      '<div class="pk-mid">' + imgTag(partImgId(p0), 240, 'pk-img big') + '<div><b>' + esc(p0.code) + '</b> · ' + esc(p0.name) + '<div class="small muted">' + esc(p0.spec || a.comp) + '</div></div></div>' +
+      (di ? '<div class="pk-stamp">เบิกไปแล้วเมื่อ ' + esc(fmtTime(di.at)) + (di.by ? ' · ' + esc(di.by) : '') + '</div>' : '') + '</div>' +
+    '<div id="pkcMsg"></div>' +
+    (di ? '<div class="actions"><button class="btn" id="pkcNo">ไม่ใช่</button><button class="btn danger" id="pkcUndo">↩ ยกเลิกเบิกแล้ว</button></div>'
+      : '<div class="actions"><button class="btn primary" id="pkcScan">📷 สแกน QR ยืนยัน</button></div>' +
+        '<div class="actions"><button class="btn" id="pkcNo">ยกเลิก</button><button class="btn ck-yes" id="pkcOk">✅ ยืนยันเบิกแล้ว</button></div>'));
+  $('pkcNo').onclick = closeModal;
+  if (di) { $('pkcUndo').onclick = function () { toggleDone(a.key); finish(false); toast('ยกเลิกเบิกแล้ว'); }; return; }
+  $('pkcOk').onclick = function () { if (!PK.done[a.key]) toggleDone(a.key); finish(true); };
+  $('pkcScan').onclick = function () {
+    openCameraScanner(function (text) {
+      var r = resolveScan(text), ok = r && a.parts.some(function (p) { return r.parts.indexOf(p) >= 0; });
+      if (ok) { if (!PK.done[a.key]) toggleDone(a.key); renderPick(); window.scrollTo(0, y); beep(true); toast('✅ สแกนตรง — เบิก ' + p0.code + ' แล้ว'); return; }
+      beep(false); openPickConfirm(a);
+      $('pkcMsg').innerHTML = '<div class="ck-res err"><div class="h">❌ ไม่ใช่ Part นี้</div>สแกนได้: <b>' + esc(r ? r.parts[0].code + ' · ' + r.parts[0].name : text) + '</b></div>';
+    }, { title: 'สแกน QR ยืนยัน — ' + p0.code });
+  };
+}
 function pickRowHtml(a, i) {
   var di = doneInfo(a.key), done = !!di, p0 = (a.locs && a.locs[0]) || a.parts[0];
   var f = PK.f || 'all';
@@ -2273,8 +2298,8 @@ function renderPick() {
   Array.prototype.forEach.call(document.querySelectorAll('[data-pkdone]'), function (b) {
     b.onclick = function (e) {
       if (e.target.closest('[data-pki]')) return;                   // ปุ่ม 🔍 = ดูรายละเอียด ไม่ติ๊ก
-      var k = b.getAttribute('data-pkdone'), y = window.scrollY; toggleDone(k); renderPick(); window.scrollTo(0, y);
-      if (PK.done[k]) beep(true);
+      var k = b.getAttribute('data-pkdone'), a = plan2.pick.concat(plan2.wait).filter(function (x) { return x.key === k; })[0];
+      if (a) openPickConfirm(a);
     };
   });
   Array.prototype.forEach.call(document.querySelectorAll('[data-pkf]'), function (b) {
