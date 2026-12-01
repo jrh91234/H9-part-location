@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261201-1310'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261201-1314'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 var LV_LIST = Object.keys(LEVELS).map(Number).sort(function (a, b) { return b - a; }); // ชั้นบนสุดก่อน (เหมือนแผนผัง)
@@ -418,8 +418,9 @@ function rackFramed(cellFn, opts) {
     nums += '<span>' + n + '</span>';
     ax += '<span><b>ล็อก ' + bj + '</b></span>';
   }
-  return '<div class="rk ' + (opts.cls || '') + '">' + frames.map(frame).join('<div class="rk-aisle">ทางเดิน</div>') +
-    '<div class="rk-nums">' + nums + '</div><div class="rk-ax">' + ax + '</div></div>';
+  // เลขช่องใต้ทุกโครง (แถวหลังอยู่ไกลจากเลขด้านล่าง ดูยาก) · เลขล็อกไว้ล่างสุด
+  return '<div class="rk ' + (opts.cls || '') + '">' + frames.map(function (f) { return frame(f) + '<div class="rk-nums">' + nums + '</div>'; }).join('<div class="rk-aisle">ทางเดิน</div>') +
+    '<div class="rk-ax">' + ax + '</div></div>';
 }
 function rackHtml(mark, clickable) {
   var mlv = mark ? +(mark.match(/L(\d+)-/) || [])[1] : 0;
