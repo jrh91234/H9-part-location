@@ -13,6 +13,8 @@ const LOG_SHEET = 'Log';
 const LOG_HEADERS = ['at', 'by', 'action', 'location', 'old_code', 'new_code', 'note'];
 const NEW_SHEET = 'NewParts'; // Part ที่สแกนเจอแต่ไม่มีในระบบ (แจ้งจากหน้าเว็บ) — เก็บไว้ทำ Location
 const NEW_HEADERS = ['reported_at', 'reported_by', 'part_code', 'name', 'found_at', 'note', 'raw_scan', 'spec'];
+const PICK_SHEET = 'Picks'; // ใบเบิก (หน้า 🧾 เบิก) — ทุกเครื่องเห็นว่ารายการไหนเบิกแล้ว
+const PICK_HEADERS = ['pick_id', 'item_key', 'part_code', 'qty', 'unit', 'status', 'by', 'at', 'model', 'job'];
 const TZ = 'Asia/Bangkok';
 const DEFAULT_PIN = '1234'; // เปลี่ยนได้ที่ Project Settings → Script Properties → ADMIN_PIN
 const LOC_RE = /^H9-L\d+-\d{2}$/;
@@ -21,7 +23,8 @@ const MAX_CHANGES = 10;
 // ======================= Web App =======================
 const API_ACTIONS = { ping: ping, checkPin: checkPin, getAssignments: getAssignments, saveAssignments: saveAssignments,
   revertAssignment: revertAssignment, getLog: getLog,
-  reportNewPart: reportNewPart, getNewParts: getNewParts, deleteNewPart: deleteNewPart };
+  reportNewPart: reportNewPart, getNewParts: getNewParts, deleteNewPart: deleteNewPart,
+  getPicks: getPicks, pickItem: pickItem, unpickItem: unpickItem, resetPicks: resetPicks };
 
 function doPost(e) {
   let out;
@@ -53,7 +56,8 @@ function setupFromMenu() {
   assignSheet_();
   logSheet_();
   newSheet_();
-  SpreadsheetApp.getUi().alert('พร้อมใช้งาน: ชีต "' + ASSIGN_SHEET + '", "' + LOG_SHEET + '" และ "' + NEW_SHEET + '"');
+  pickSheet_();
+  SpreadsheetApp.getUi().alert('พร้อมใช้งาน: ชีต "' + ASSIGN_SHEET + '", "' + LOG_SHEET + '", "' + NEW_SHEET + '" และ "' + PICK_SHEET + '"');
 }
 
 // ======================= ชีต =======================
@@ -252,6 +256,80 @@ function deleteNewPart(pin, by, code) {
       .sort(function (a, b) { return b.row - a.row; }).forEach(function (r) { sh.deleteRow(r.row); });
     logSheet_().appendRow([now_(), by, 'delete_new_part', '', code, '', '']);
     return publicNew_(readNew_(sh));
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+
+// ======================= 🧾 ใบเบิก (Picks) =======================
+// 1 ใบเบิก = pick_id (เช่น JOB:MO-20261130-004275 หรือ M:รุ่น|จำนวน|วันที่) · 1 แถว = 1 รายการในใบเบิก
+// status: picked = เบิกแล้ว · undone = ยกเลิก (เก็บแถวไว้เป็นประวัติ ไม่ลบ)
+function pickSheet_() { return sheetWith_(PICK_SHEET, PICK_HEADERS); }
+function cleanId_(v, n) { return String(v || '').trim().slice(0, n || 120); }
+function readPicks_(sh, pickId) {
+  const n = sh.getLastRow() - 1;
+  if (n <= 0) return [];
+  return sh.getRange(2, 1, n, PICK_HEADERS.length).getValues().map(function (r, i) {
+    return { row: i + 2, id: String(r[0]), key: String(r[1]), code: String(r[2]), qty: String(r[3]), unit: String(r[4]), status: String(r[5]), by: String(r[6]), at: ts_(r[7]) };
+  }).filter(function (r) { return r.id === pickId && r.key; });
+}
+function publicPicks_(rows) {
+  return rows.filter(function (r) { return r.status === 'picked'; }).map(function (r) { return { key: r.key, code: r.code, by: r.by, at: r.at }; });
+}
+
+/** รายการที่เบิกแล้วของใบเบิกนี้ */
+function getPicks(pickId) { return publicPicks_(readPicks_(pickSheet_(), cleanId_(pickId))); }
+
+/**
+ * ทำเครื่องหมายเบิกแล้ว · ถ้ามีคนเบิกรายการนี้ไปก่อนแล้ว → ไม่บันทึกซ้ำ ตอบ conflict กลับไป
+ * item: { key, code, qty, unit, model, job }
+ */
+function pickItem(by, pickId, item) {
+  by = cleanBy_(by); pickId = cleanId_(pickId); item = item || {};
+  const key = cleanId_(item.key, 80);
+  if (!pickId || !key) throw new Error('ข้อมูลใบเบิกไม่ครบ');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const sh = pickSheet_(), rows = readPicks_(sh, pickId);
+    const cur = rows.filter(function (r) { return r.key === key; })[0];
+    if (cur && cur.status === 'picked') return { conflict: { key: key, by: cur.by, at: cur.at }, rows: publicPicks_(rows) };
+    const vals = [pickId, key, cleanId_(item.code, 40), cleanId_(item.qty, 20), cleanId_(item.unit, 20), 'picked', by, now_(), cleanId_(item.model, 60), cleanId_(item.job, 60)];
+    if (cur) sh.getRange(cur.row, 1, 1, PICK_HEADERS.length).setValues([vals]); else sh.appendRow(vals);
+    return { rows: publicPicks_(readPicks_(sh, pickId)) };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** ยกเลิกเบิกแล้ว (ใครก็ยกเลิกได้ หน้าเว็บให้ยืนยันก่อน) */
+function unpickItem(by, pickId, key) {
+  by = cleanBy_(by); pickId = cleanId_(pickId); key = cleanId_(key, 80);
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const sh = pickSheet_();
+    readPicks_(sh, pickId).filter(function (r) { return r.key === key && r.status === 'picked'; }).forEach(function (r) {
+      sh.getRange(r.row, 6, 1, 3).setValues([['undone', by, now_()]]);
+    });
+    return { rows: publicPicks_(readPicks_(sh, pickId)) };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** ล้างทั้งใบเบิก (ปุ่ม เริ่มนับใหม่) */
+function resetPicks(by, pickId) {
+  by = cleanBy_(by); pickId = cleanId_(pickId);
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const sh = pickSheet_(), at = now_();
+    readPicks_(sh, pickId).filter(function (r) { return r.status === 'picked'; }).forEach(function (r) {
+      sh.getRange(r.row, 6, 1, 3).setValues([['undone', by, at]]);
+    });
+    return { rows: [] };
   } finally {
     lock.releaseLock();
   }

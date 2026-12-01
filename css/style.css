@@ -412,3 +412,4 @@ a.btn { text-decoration: none; color: inherit; display: block; }
 .pk-job { display: flex; gap: 8px; align-items: center; background: var(--card); border: 2px solid var(--blue); border-radius: 12px; padding: 8px 10px; margin-bottom: 10px; overflow-wrap: anywhere; }
 .pk-jobt { flex: 1; min-width: 0; }
 .job-row { margin-top: 6px; } .job-row.dim { opacity: .55; }
+.pk-sync { color: var(--muted); margin: 6px 0 2px; }

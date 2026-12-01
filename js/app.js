@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261130-1036'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261201-0155'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 var LV_LIST = Object.keys(LEVELS).map(Number).sort(function (a, b) { return b - a; }); // ชั้นบนสุดก่อน (เหมือนแผนผัง)
@@ -2333,9 +2333,85 @@ function rackPickHtml(plan) {
 // PK.done[key] = { at, by } (รุ่นเก่าเก็บเป็นเวลาอย่างเดียว)
 function doneInfo(k) { var d = PK.done[k]; return !d ? null : typeof d === 'object' ? d : { at: d, by: '' }; }
 function toggleDone(k) {
-  if (PK.done[k]) delete PK.done[k]; else PK.done[k] = { at: Date.now(), by: userName() };
+  var id = curPickId();
+  if (PK.done[k]) { delete PK.done[k]; pkQueue({ t: 'unpick', id: id, key: k }); }
+  else {
+    PK.done[k] = { at: Date.now(), by: userName(), mine: 1 };
+    var plan = pickPlan(PK.model, Math.max(1, +PK.qty || 1)), a = plan && plan.pick.concat(plan.wait).filter(function (x) { return x.key === k; })[0];
+    var p0 = a && ((a.locs && a.locs[0]) || a.parts[0]);
+    pkQueue({ t: 'pick', id: id, key: k, item: { key: k, code: p0 ? p0.code : '', qty: a ? fmtQ(a.need) : '', unit: a ? a.unit : '', model: PK.model, job: PK.job ? PK.job.no : '' } });
+  }
   savePick();
 }
+// ======== 🧾 ใบเบิกร่วมกันทุกเครื่อง (Google Sheet ชีท Picks) ========
+// 1 ใบเบิก = Job order (JOB:เลข Job) หรือ รุ่น|จำนวน|วันที่ (M:…) · เครื่องอื่นถามทุก 10 วินาทีระหว่างเปิดหน้าเบิก
+// ไม่มีเน็ต → เก็บคิวไว้ส่งทีหลัง · ถ้ามีคนเบิกรายการนั้นไปก่อนแล้ว เซิร์ฟเวอร์ไม่บันทึกซ้ำ และแจ้งว่าใครเบิก
+var PKQ = jget('h9pl_pickq') || [];
+var PKS = { at: 0, err: '', busy: null };
+function todayYmd() { return nowLocal().slice(0, 10); }
+function curPickId() {
+  if (!PK.model) return '';
+  if (PK.src === 'job' && PK.job) return 'JOB:' + PK.job.no;
+  return 'M:' + PK.model + '|' + Math.max(1, +PK.qty || 1) + '|' + (PK.day || todayYmd());
+}
+function pkQueue(op) { op.by = userName(); PKQ.push(op); jset('h9pl_pickq', PKQ); setTimeout(function () { syncPicks().catch(function () {}); }, 0); }
+function srvTime(t) { var d = Date.parse(String(t).replace(' ', 'T') + '+07:00'); return isNaN(d) ? Date.now() : d; }
+// รวมผลจากเซิร์ฟเวอร์ + รายการที่ยังรอส่งในเครื่องนี้ → PK.done
+function applyPickRows(id, rows) {
+  if (id !== curPickId()) return false;
+  var m = {};
+  (rows || []).forEach(function (r) { m[r.key] = { at: srvTime(r.at), by: r.by }; });
+  PKQ.forEach(function (op) {
+    if (op.id !== id) return;
+    if (op.t === 'pick' && !m[op.key]) m[op.key] = { at: Date.now(), by: op.by, mine: 1 };
+    else if (op.t === 'unpick') delete m[op.key];
+    else if (op.t === 'reset') m = {};
+  });
+  var before = JSON.stringify(Object.keys(PK.done).sort().map(function (k) { return k + (PK.done[k].by || ''); }));
+  PK.done = m; savePick();
+  return before !== JSON.stringify(Object.keys(m).sort().map(function (k) { return k + (m[k].by || ''); }));
+}
+function syncPicks() {
+  if (PKS.busy) return PKS.busy;
+  var id = curPickId();
+  if (!apiUrl() || !id) return Promise.resolve(false);
+  function next() {                                         // ส่งคิวทีละรายการ (ทุกใบเบิก)
+    var op = PKQ[0]; if (!op) return Promise.resolve();
+    var call = op.t === 'pick' ? api('pickItem', op.by, op.id, op.item) : op.t === 'unpick' ? api('unpickItem', op.by, op.id, op.key) : api('resetPicks', op.by, op.id);
+    return call.then(function (res) {
+      PKQ.shift(); jset('h9pl_pickq', PKQ);
+      if (res && res.conflict && op.id === curPickId()) toast('⚠️ ' + (res.conflict.by || 'มีคน') + ' เบิกรายการนี้ไปแล้วเมื่อ ' + fmtTime(srvTime(res.conflict.at)).slice(-5) + ' — ไม่บันทึกซ้ำ', 4500);
+      return next();
+    }, function (e) {
+      if (e.network) throw e;                                 // ไม่มีเน็ต → เก็บไว้
+      PKQ.shift(); jset('h9pl_pickq', PKQ); toast('ส่งรายการเบิกไม่สำเร็จ: ' + e.message, 4000); return next();
+    });
+  }
+  PKS.busy = next().then(function () { return api('getPicks', id); }).then(function (rows) {
+    PKS.busy = null; PKS.at = Date.now(); PKS.err = '';
+    var changed = applyPickRows(id, rows);
+    if (S.tab === 'pick' && $('modal').classList.contains('hidden')) {
+      if (changed) { var y = window.scrollY; renderPick(); window.scrollTo(0, y); } else pickSyncLine();
+    }
+    if ($('camStatus') && changed) $('camStatus').innerHTML = pickCamStatus();
+    return changed;
+  }, function (e) {
+    PKS.busy = null; PKS.err = e.network ? 'ออฟไลน์' : e.message;
+    if (S.tab === 'pick') pickSyncLine();
+    throw e;
+  });
+  return PKS.busy;
+}
+function pickSyncHtml() {
+  if (!apiUrl()) return '📱 เก็บเฉพาะในเครื่องนี้ (ยังไม่ได้ต่อ Google Sheet)';
+  var q = PKQ.filter(function (op) { return op.id === curPickId(); }).length;
+  return (PKS.err ? '📴 ' + esc(PKS.err) + ' (ติ๊กได้ จะส่งให้เมื่อมีเน็ต)' : '🔄 ทุกเครื่องเห็นร่วมกัน') + (q ? ' · ⏳ รอส่ง ' + q + ' รายการ' : '') +
+    (PKS.at ? ' · อัปเดต ' + fmtTime(PKS.at).slice(-5) : ' · กำลังโหลด…');
+}
+function pickSyncLine() { if ($('pkSync')) $('pkSync').innerHTML = pickSyncHtml(); }
+setInterval(function () {
+  if (S.tab === 'pick' && !document.hidden && curPickId()) syncPicks().catch(function () {});
+}, 10000);
 // ยืนยันก่อนทำเครื่องหมาย: กด "ยืนยันเบิกแล้ว" หรือสแกน QR ของ Part นั้น · ยกเลิกก็ต้องยืนยัน
 function openPickConfirm(a) {
   var p0 = (a.locs && a.locs[0]) || a.parts[0], di = doneInfo(a.key), y = window.scrollY;
@@ -2351,11 +2427,15 @@ function openPickConfirm(a) {
         '<div class="actions"><button class="btn" id="pkcNo">ยกเลิก</button><button class="btn ck-yes" id="pkcOk">✅ ยืนยันเบิกแล้ว</button></div>'));
   $('pkcNo').onclick = closeModal;
   if (di) { $('pkcUndo').onclick = function () { toggleDone(a.key); finish(false); toast('ยกเลิกเบิกแล้ว'); }; return; }
-  $('pkcOk').onclick = function () { if (!PK.done[a.key]) toggleDone(a.key); finish(true); };
+  $('pkcOk').onclick = function () {
+    var d = doneInfo(a.key);
+    if (d) { finish(false); toast('⚠️ ' + (d.by || 'มีคน') + ' เบิกรายการนี้ไปแล้วเมื่อ ' + fmtTime(d.at).slice(-5), 4000); return; }
+    toggleDone(a.key); finish(true);
+  };
   $('pkcScan').onclick = function () {
     openCameraScanner(function (text) {
       var r = resolveScan(text), ok = r && a.parts.some(function (p) { return r.parts.indexOf(p) >= 0; });
-      if (ok) { if (!PK.done[a.key]) toggleDone(a.key); renderPick(); window.scrollTo(0, y); beep(true); toast('✅ สแกนตรง — เบิก ' + p0.code + ' แล้ว'); return; }
+      if (ok) { var d0 = doneInfo(a.key); if (d0) { renderPick(); toast('⚠️ ' + (d0.by || 'มีคน') + ' เบิกรายการนี้ไปแล้ว', 4000); return; } toggleDone(a.key); renderPick(); window.scrollTo(0, y); beep(true); toast('✅ สแกนตรง — เบิก ' + p0.code + ' แล้ว'); return; }
       beep(false); openPickConfirm(a);
       $('pkcMsg').innerHTML = '<div class="ck-res err"><div class="h">❌ ไม่ใช่ Part นี้</div>สแกนได้: <b>' + esc(r ? r.parts[0].code + ' · ' + r.parts[0].name : text) + '</b></div>';
     }, { title: 'สแกน QR ยืนยัน — ' + p0.code });
@@ -2508,6 +2588,8 @@ function bindJobPick() {
 }
 function renderPick() {
   var M = PK.model && WHB && WHB.models[PK.model] ? PK.model : '';
+  var sid = curPickId();
+  if (PK.sid !== sid) { PK.sid = sid; PK.done = {}; applyPickRows(sid, []); PKS.at = 0; savePick(); if (sid) setTimeout(function () { syncPicks().catch(function () {}); }, 0); }
   var src = PK.src === 'job' ? 'job' : 'model';
   var seg = '<div class="seg pk-srcseg"><button data-pksrc="model" class="' + (src === 'model' ? 'active' : '') + '">🔎 ค้นจากรุ่น</button>' +
     '<button data-pksrc="job" class="' + (src === 'job' ? 'active' : '') + '">📋 จาก Job order</button></div>';
@@ -2532,6 +2614,7 @@ function renderPick() {
     var dn = plan.pick.concat(plan.wait).filter(function (a) { return PK.done[a.key]; }).length, pct = n ? Math.round(dn / n * 100) : 0;
     body = '<div class="ck-prog pk-sum"><div class="pk-title">' + (src === 'job' && PK.job ? '<span class="small muted">' + esc(PK.job.no) + '</span><br>' : '') + '<b>' + esc(M) + '</b> × ' + esc(PK.qty) + ' ตัว</div>' +
       '<div class="ck-bar"><i class="ok" style="width:' + pct + '%"></i></div>' +
+      '<div class="small pk-sync" id="pkSync">' + pickSyncHtml() + '</div>' +
       '<div class="ck-nums"><span>หยิบแล้ว <b>' + dn + '</b>/' + n + ' รายการ</span><span>📍 ' + plan.pick.length + ' จากชั้นวาง</span>' +
         (plan.wait.length ? '<span>⏳ รอจัดพื้นที่ ' + plan.wait.length + '</span>' : '') + '</div>' +
       rackPickHtml(plan) +
@@ -2551,7 +2634,7 @@ function renderPick() {
   bindPickSrc();
   if ($('pkJChange')) $('pkJChange').onclick = function () { PK.job = null; savePick(); renderPick(); };
   var mi = $('pkModel'), sug = $('pkSug');
-  function pickModel(m) { if (m !== PK.model) PK.done = {}; PK.model = m; if (src === 'model') PK.job = null; savePick(); renderPick(); }
+  function pickModel(m) { if (m !== PK.model) PK.done = {}; PK.model = m; PK.day = todayYmd(); if (src === 'model') PK.job = null; savePick(); renderPick(); }
   mi.oninput = function () {
     $('pkClr').classList.toggle('hidden', !mi.value);
     sug.innerHTML = suggestModels(mi.value).map(function (m) {
@@ -2566,7 +2649,7 @@ function renderPick() {
     if (ex || s.length) pickModel(ex || s[0]);
   };
   $('pkClr').onclick = function () { PK.model = ''; PK.done = {}; savePick(); renderPick(); setTimeout(function () { if ($('pkModel')) $('pkModel').focus(); }, 0); };
-  $('pkQty').onchange = function () { PK.qty = Math.max(1, Math.round(+this.value || 1)); savePick(); renderPick(); };
+  $('pkQty').onchange = function () { PK.qty = Math.max(1, Math.round(+this.value || 1)); PK.day = todayYmd(); savePick(); renderPick(); };
   $('pkReload').onclick = function () {
     loadWh(true).then(function () { toast('โหลด BOM แล้ว ' + modelList().length + ' รุ่น'); }, function () { toast('โหลด BOM ไม่ได้ — ใช้ข้อมูลเดิมในเครื่อง', 3000); }).then(function () { if (S.tab === 'pick') renderPick(); });
     loadWhImg(true).catch(function () {});
@@ -2588,7 +2671,7 @@ function renderPick() {
   Array.prototype.forEach.call(document.querySelectorAll('[data-pki]'), function (b) {
     b.onclick = function (e) { e.stopPropagation(); showDetail(PARTS[+b.getAttribute('data-pki')]); };
   });
-  $('pkReset').onclick = function () { if (confirm('ล้างที่ติ๊กหยิบไว้ทั้งหมด?')) { PK.done = {}; savePick(); renderPick(); } };
+  $('pkReset').onclick = function () { if (confirm('ล้างที่ติ๊กเบิกไว้ทั้งหมดของใบเบิกนี้?' + (apiUrl() ? '\n(ทุกเครื่องจะเห็นว่าล้างแล้ว)' : ''))) { PK.done = {}; pkQueue({ t: 'reset', id: curPickId() }); savePick(); renderPick(); } };
   $('pkCsv').onclick = function () {
     var rows = [['ลำดับ', 'ช่อง', 'รหัส', 'ชื่อ', 'Component (BOM)', 'ต่อ 1 ตัว', 'ต้องหยิบ', 'หน่วย', 'หยิบแล้ว']], n = 0;
     plan2.pick.concat(plan2.wait).forEach(function (a) {
@@ -2610,6 +2693,7 @@ function pickScan(text) {
   var items = plan.pick.concat(plan.wait), hit = null;
   if (r) items.forEach(function (a) { if (!hit && a.parts.some(function (p) { return r.parts.indexOf(p) >= 0; })) hit = a; });
   if (!hit) { PK_LAST = { ok: false, text: r ? r.parts[0].code + ' · ' + r.parts[0].name : text }; beep(false); }
+  else if (PK.done[hit.key] && !PK.done[hit.key].mine && PK.done[hit.key].by && PK.done[hit.key].by !== userName()) { PK_LAST = { ok: false, text: hit.parts[0].code + ' — ' + PK.done[hit.key].by + ' เบิกไปแล้ว' }; beep(false); }
   else { if (!PK.done[hit.key]) toggleDone(hit.key); PK_LAST = { ok: true, a: hit }; beep(true); }
   if ($('camStatus')) $('camStatus').innerHTML = pickCamStatus();
   return hit ? 'ok' : 'err';
@@ -2641,7 +2725,7 @@ window.addEventListener('hashchange', function () {
 });
 document.addEventListener('visibilitychange', function () { if (!document.hidden) { checkUpdate(); syncAssignments().catch(function () {}); } });
 syncAssignments(true).catch(function () { /* ออฟไลน์ → ใช้ข้อมูลที่เก็บในเครื่อง */ });
-window.addEventListener('online', function () { updateNet(); syncAssignments(true).catch(function () {}); if (S.tab === 'settings' && $('modal').classList.contains('hidden')) renderSettings(); });
+window.addEventListener('online', function () { updateNet(); if (PKQ.length) syncPicks().catch(function () {}); syncAssignments(true).catch(function () {}); if (S.tab === 'settings' && $('modal').classList.contains('hidden')) renderSettings(); });
 window.addEventListener('offline', function () { updateNet(); if (S.tab === 'settings' && $('modal').classList.contains('hidden')) renderSettings(); });
 // Service Worker: เก็บไฟล์แอปไว้ในเครื่อง → เปิดแอปได้แม้ไม่มีเน็ต (ต้องเปิดผ่าน https หรือ localhost)
 if ('serviceWorker' in navigator && /^(https:|http:\/\/localhost)/.test(location.href)) {
