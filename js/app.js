@@ -1,9 +1,21 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261201-1314'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261201-1323'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
+// ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
+var REAL_COLS = { 5: 35 };
+Object.keys(REAL_COLS).forEach(function (lv) {
+  if (!LEVELS[lv] || LEVELS[lv] <= REAL_COLS[lv]) return;
+  LEVELS[lv] = REAL_COLS[lv];
+  PARTS.forEach(function (p) {
+    if (p.lv === +lv && p.col > REAL_COLS[lv]) {
+      p.note = 'เดิมในไฟล์ Excel อยู่ ' + p.loc + ' (ชั้นวางจริงไม่มีช่องนี้)' + (p.note ? ' · ' + p.note : '');
+      p.loc = ''; p.lv = 0; p.col = 0;
+    }
+  });
+});
 var LV_LIST = Object.keys(LEVELS).map(Number).sort(function (a, b) { return b - a; }); // ชั้นบนสุดก่อน (เหมือนแผนผัง)
 var MAX_COL = Math.max.apply(null, LV_LIST.map(function (l) { return LEVELS[l]; }).concat([1]));
 var LINES = [4, 5, 1];
@@ -411,15 +423,19 @@ function rackFramed(cellFn, opts) {
     return '<div class="rk-frame"><div class="rk-lvs">' + lvsHtml + '</div><div class="rk-bays">' + bays + '</div></div>';
   }
   // ใต้ผัง: เลขช่องคู่ตรงคอลัมน์ (02 04 …) แล้วตามด้วยเลขล็อก
-  var nums = '', ax = '';
-  for (var bj = 1; bj <= nb; bj++) {
-    var n = '';
-    for (var cc = (bj - 1) * RK_W + 1; cc <= bj * RK_W; cc++) n += '<i>' + (cc % 2 === 0 && cc <= MAX_COL ? ('0' + cc).slice(-2) : '') + '</i>';
-    nums += '<span>' + n + '</span>';
-    ax += '<span><b>ล็อก ' + bj + '</b></span>';
+  function numsOf(lvs) {   // เลขช่องคู่ เฉพาะช่องที่มีจริงในโครงนั้น
+    var top = Math.max.apply(null, lvs.map(function (l) { return LEVELS[l] || 0; })), h = '';
+    for (var bj = 1; bj <= nb; bj++) {
+      var n = '';
+      for (var cc = (bj - 1) * RK_W + 1; cc <= bj * RK_W; cc++) n += '<i>' + (cc % 2 === 0 && cc <= top ? ('0' + cc).slice(-2) : '') + '</i>';
+      h += '<span>' + n + '</span>';
+    }
+    return h;
   }
+  var ax = '';
+  for (var bk = 1; bk <= nb; bk++) ax += '<span><b>ล็อก ' + bk + '</b></span>';
   // เลขช่องใต้ทุกโครง (แถวหลังอยู่ไกลจากเลขด้านล่าง ดูยาก) · เลขล็อกไว้ล่างสุด
-  return '<div class="rk ' + (opts.cls || '') + '">' + frames.map(function (f) { return frame(f) + '<div class="rk-nums">' + nums + '</div>'; }).join('<div class="rk-aisle">ทางเดิน</div>') +
+  return '<div class="rk ' + (opts.cls || '') + '">' + frames.map(function (f) { return frame(f) + '<div class="rk-nums">' + numsOf(f) + '</div>'; }).join('<div class="rk-aisle">ทางเดิน</div>') +
     '<div class="rk-ax">' + ax + '</div></div>';
 }
 function rackHtml(mark, clickable) {
