@@ -413,3 +413,4 @@ a.btn { text-decoration: none; color: inherit; display: block; }
 .pk-jobt { flex: 1; min-width: 0; }
 .job-row { margin-top: 6px; } .job-row.dim { opacity: .55; }
 .pk-sync { color: var(--muted); margin: 6px 0 2px; }
+.pk-jobb { display: flex; flex-direction: column; gap: 6px; }

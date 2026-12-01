@@ -15,6 +15,8 @@ const NEW_SHEET = 'NewParts'; // Part ที่สแกนเจอแต่ไ
 const NEW_HEADERS = ['reported_at', 'reported_by', 'part_code', 'name', 'found_at', 'note', 'raw_scan', 'spec'];
 const PICK_SHEET = 'Picks'; // ใบเบิก (หน้า 🧾 เบิก) — ทุกเครื่องเห็นว่ารายการไหนเบิกแล้ว
 const PICK_HEADERS = ['pick_id', 'item_key', 'part_code', 'qty', 'unit', 'status', 'by', 'at', 'model', 'job'];
+const PJOB_SHEET = 'PickJobs'; // Job ที่สร้างในแอป (ตอนไม่มี Job order ให้เลือก) — ไม่แตะระบบ Job-order-tracking
+const PJOB_HEADERS = ['job_no', 'model', 'qty', 'status', 'created_by', 'created_at', 'closed_by', 'closed_at', 'note'];
 const TZ = 'Asia/Bangkok';
 const DEFAULT_PIN = '1234'; // เปลี่ยนได้ที่ Project Settings → Script Properties → ADMIN_PIN
 const LOC_RE = /^H9-L\d+-\d{2}$/;
@@ -24,7 +26,8 @@ const MAX_CHANGES = 10;
 const API_ACTIONS = { ping: ping, checkPin: checkPin, getAssignments: getAssignments, saveAssignments: saveAssignments,
   revertAssignment: revertAssignment, getLog: getLog,
   reportNewPart: reportNewPart, getNewParts: getNewParts, deleteNewPart: deleteNewPart,
-  getPicks: getPicks, pickItem: pickItem, unpickItem: unpickItem, resetPicks: resetPicks };
+  getPicks: getPicks, pickItem: pickItem, unpickItem: unpickItem, resetPicks: resetPicks,
+  getPickJobs: getPickJobs, createPickJob: createPickJob, closePickJob: closePickJob };
 
 function doPost(e) {
   let out;
@@ -57,6 +60,7 @@ function setupFromMenu() {
   logSheet_();
   newSheet_();
   pickSheet_();
+  pjobSheet_();
   SpreadsheetApp.getUi().alert('พร้อมใช้งาน: ชีต "' + ASSIGN_SHEET + '", "' + LOG_SHEET + '", "' + NEW_SHEET + '" และ "' + PICK_SHEET + '"');
 }
 
@@ -330,6 +334,59 @@ function resetPicks(by, pickId) {
       sh.getRange(r.row, 6, 1, 3).setValues([['undone', by, at]]);
     });
     return { rows: [] };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+
+// ======================= 🆕 Job ที่สร้างในแอป (PickJobs) =======================
+// เลข Job: H9-YYMMDD-NNN (นับต่อวัน) · status: open / closed
+function pjobSheet_() { return sheetWith_(PJOB_SHEET, PJOB_HEADERS); }
+function readPJobs_(sh) {
+  const n = sh.getLastRow() - 1;
+  if (n <= 0) return [];
+  return sh.getRange(2, 1, n, PJOB_HEADERS.length).getValues().map(function (r, i) {
+    return { row: i + 2, no: String(r[0]).trim(), model: String(r[1]), qty: Number(r[2]) || 0, status: String(r[3]), by: String(r[4]), at: ts_(r[5]), note: String(r[8] || '') };
+  }).filter(function (r) { return r.no; });
+}
+function publicPJobs_(rows) {
+  return rows.filter(function (r) { return r.status !== 'closed'; }).map(function (r) { return { no: r.no, model: r.model, qty: r.qty, by: r.by, at: r.at, note: r.note }; });
+}
+/** Job ที่สร้างในแอปและยังไม่ปิด */
+function getPickJobs() { return publicPJobs_(readPJobs_(pjobSheet_())); }
+/** สร้าง Job ใหม่ (ทุกคนสร้างได้) → { job, jobs } */
+function createPickJob(by, model, qty, note) {
+  by = cleanBy_(by);
+  model = cleanId_(model, 60); qty = Math.max(1, Math.min(100000, Math.round(Number(qty) || 0)));
+  if (!model) throw new Error('กรุณาเลือกรุ่น');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const sh = pjobSheet_(), rows = readPJobs_(sh);
+    const pre = 'H9-' + Utilities.formatDate(new Date(), TZ, 'yyMMdd') + '-';
+    let seq = 0;
+    rows.forEach(function (r) { if (r.no.indexOf(pre) === 0) seq = Math.max(seq, Number(r.no.slice(pre.length)) || 0); });
+    const no = pre + ('00' + (seq + 1)).slice(-3), at = now_();
+    sh.appendRow([no, model, qty, 'open', by, at, '', '', cleanId_(note, 200)]);
+    logSheet_().appendRow([at, by, 'create_pick_job', '', '', no, model + ' × ' + qty]);
+    return { job: { no: no, model: model, qty: qty, by: by, at: at }, jobs: publicPJobs_(readPJobs_(sh)) };
+  } finally {
+    lock.releaseLock();
+  }
+}
+/** ปิด Job ที่สร้างในแอป (เบิกครบแล้ว / สร้างผิด) */
+function closePickJob(by, no) {
+  by = cleanBy_(by); no = cleanId_(no, 40);
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const sh = pjobSheet_(), at = now_();
+    readPJobs_(sh).filter(function (r) { return r.no === no && r.status !== 'closed'; }).forEach(function (r) {
+      sh.getRange(r.row, 4).setValue('closed'); sh.getRange(r.row, 7, 1, 2).setValues([[by, at]]);
+    });
+    logSheet_().appendRow([at, by, 'close_pick_job', '', no, '', '']);
+    return publicPJobs_(readPJobs_(sh));
   } finally {
     lock.releaseLock();
   }

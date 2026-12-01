@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261201-0155'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261201-1208'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 var LV_LIST = Object.keys(LEVELS).map(Number).sort(function (a, b) { return b - a; }); // ชั้นบนสุดก่อน (เหมือนแผนผัง)
@@ -283,6 +283,7 @@ function render() {
 }
 function setTab(t) {
   S.tab = t; render(); window.scrollTo(0, 0);
+  if (t === 'pick' && PK.src === 'job') loadAppJobs().then(function () { if (S.tab === 'pick' && !PK.job) renderPick(); }, function () {});
   if (t === 'pick' && PK.src === 'job') loadJobs().then(function () { if (S.tab === 'pick') renderPick(); }, function () {});
   if (t === 'pick') { loadWh().then(function () { if (S.tab === 'pick') renderPick(); }, function () { if (S.tab === 'pick') renderPick(); }); loadWhImg().catch(function () {}); }
 }
@@ -2525,8 +2526,49 @@ function bomModelFor(name) {
   pre.sort(function (a, b) { return Math.abs(mkey(a).length - k.length) - Math.abs(mkey(b).length - k.length); });
   return pre[0] || '';
 }
+// ---- 🆕 Job ที่สร้างในแอป (ชีท PickJobs) — ใช้ตอนไม่มี Job order ให้เลือก ----
+var APPJOBS = jget('h9pl_appjobs') || [];
+function appJob(r) {
+  var m = String(r.at || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return { no: r.no, model: r.model, plan: +r.qty || 0, act: 0, date: m ? (+m[3]) + '/' + (+m[2]) + '/' + m[1] : '', closed: false, app: 1, by: r.by || '' };
+}
+function setAppJobs(rows) { APPJOBS = (rows || []).map(appJob); jset('h9pl_appjobs', APPJOBS); }
+function loadAppJobs() {
+  if (!apiUrl()) return Promise.resolve(APPJOBS);
+  return api('getPickJobs').then(function (rows) { setAppJobs(rows); return APPJOBS; });
+}
+function allJobs() { return APPJOBS.concat((JOBS && JOBS.list) || []); }
+function openCreateJob(prefill) {
+  if (!apiUrl()) { toast('ยังไม่ได้ต่อ Google Sheet — สร้าง Job ไม่ได้', 3500); return; }
+  var m0 = bomModelFor(prefill || '') || '';
+  openModal('<h3>➕ สร้าง Job ใหม่</h3><div class="small muted">ใช้ตอนไม่มี Job order ให้เลือก · ทุกเครื่องจะเห็น Job นี้ (ไม่ส่งเข้าระบบ Job-order-tracking)</div>' +
+    '<label class="small muted">รุ่น (จาก BOM)</label><input id="cjModel" class="ed-note" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="พิมพ์รุ่น เช่น QO3-100EZ18" value="' + esc(m0) + '">' +
+    '<div class="np-sug" id="cjSug"></div>' +
+    '<label class="small muted">จำนวนที่จะผลิต (ตัว)</label><input id="cjQty" class="ed-note" type="number" inputmode="numeric" min="1" placeholder="เช่น 100">' +
+    '<input id="cjNote" class="ed-note" type="text" maxlength="200" placeholder="หมายเหตุ (ไม่บังคับ)">' +
+    '<div id="cjMsg"></div><div class="actions"><button class="btn" id="cjNo">ยกเลิก</button><button class="btn primary" id="cjOk">➕ สร้าง Job</button></div>');
+  var mi = $('cjModel');
+  mi.oninput = function () {
+    $('cjSug').innerHTML = suggestModels(mi.value).map(function (m) { return '<button type="button" class="sug" data-cjm="' + esc(m) + '"><b>' + esc(m) + '</b></button>'; }).join('');
+    Array.prototype.forEach.call(document.querySelectorAll('[data-cjm]'), function (b) { b.onclick = function () { mi.value = b.getAttribute('data-cjm'); $('cjSug').innerHTML = ''; $('cjQty').focus(); }; });
+  };
+  $('cjNo').onclick = closeModal;
+  $('cjOk').onclick = function () {
+    var model = WHB && WHB.models[mi.value.trim()] ? mi.value.trim() : bomModelFor(mi.value), qty = Math.round(+$('cjQty').value || 0), btn = this;
+    if (!model) { $('cjMsg').innerHTML = '<div class="msg err small">ไม่พบรุ่นนี้ใน BOM — เลือกจากรายการแนะนำ</div>'; return; }
+    if (qty < 1) { $('cjMsg').innerHTML = '<div class="msg err small">ใส่จำนวนที่จะผลิต</div>'; return; }
+    btn.disabled = true; btn.textContent = 'กำลังสร้าง…';
+    api('createPickJob', userName(), model, qty, $('cjNote').value).then(function (res) {
+      setAppJobs(res.jobs); closeModal(); PK.jq = ''; useJob(res.job.no); toast('สร้าง Job ' + res.job.no + ' แล้ว', 3000);
+    }, function (e) {
+      btn.disabled = false; btn.textContent = '➕ สร้าง Job';
+      $('cjMsg').innerHTML = '<div class="msg err small">' + esc(e.network ? 'ไม่มีเน็ต — ต้องต่อเน็ตเพื่อสร้าง Job ให้ทุกเครื่องเห็น' : e.message) + '</div>';
+    });
+  };
+  setTimeout(function () { (m0 ? $('cjQty') : mi).focus(); }, 50);
+}
 function jobFind(q) {
-  var list = (JOBS && JOBS.list) || [], Q = mkey(q);
+  var list = allJobs(), Q = mkey(q);
   var a = list.filter(function (j) { return !j.closed && (!Q || mkey(j.no).indexOf(Q) >= 0 || mkey(j.model).indexOf(Q) >= 0); });
   // ใหม่สุดก่อน: เทียบวันที่ (d/m/y) แล้วค่อยเลข Job
   function dk(j) { var m = String(j.date).match(/(\d+)\/(\d+)\/(\d{4})/); return m ? m[3] + ('0' + m[2]).slice(-2) + ('0' + m[1]).slice(-2) : ''; }
@@ -2542,18 +2584,19 @@ function jobPickHtml() {
     '<div class="small muted pk-src">Job order ที่ยังไม่ปิด จากระบบ Job-order-tracking · ' + (JOBS ? JOBS.list.filter(function (j) { return !j.closed; }).length + ' Job · อัปเดต ' + fmtTime(JOBS.at) : (jobLoading ? 'กำลังโหลด…' : 'ยังไม่ได้โหลด')) +
       (jobErr ? ' · <span style="color:var(--red)">โหลดไม่ได้: ' + esc(jobErr) + '</span>' : '') + ' <button class="linkbtn" id="pkJReload">🔄 โหลดใหม่</button>' +
       '</div>' +
-    (!JOBS ? '<div class="msg idle">' + (jobLoading ? '⏳ กำลังโหลด Job order…' : 'ยังไม่มีรายการ Job order — ต่อเน็ตแล้วกด 🔄 โหลดใหม่') + '</div>' :
+    '<div class="actions"><button class="btn" id="pkJNew">➕ สร้าง Job ใหม่ (ไม่มี Job ให้เลือก)</button></div>' +
+    (!JOBS && !APPJOBS.length ? '<div class="msg idle">' + (jobLoading ? '⏳ กำลังโหลด Job order…' : 'ยังไม่มีรายการ Job order — ต่อเน็ตแล้วกด 🔄 โหลดใหม่') + '</div>' :
       open.length ? open.map(function (j) {
         var bm = bomModelFor(j.model), left = Math.max(0, j.plan - j.act);
-        return '<button class="sug job-row' + (j.closed ? ' dim' : '') + '" data-job="' + esc(j.no) + '"><div><b>' + esc(j.no) + '</b> ' + (j.closed ? '<span class="tag">ปิด/ครบ</span>' : '') + '</div>' +
+        return '<button class="sug job-row' + (j.closed ? ' dim' : '') + '" data-job="' + esc(j.no) + '"><div><b>' + esc(j.no) + '</b> ' + (j.app ? '<span class="tag chg">🆕 สร้างในแอป' + (j.by ? ' · ' + esc(j.by) : '') + '</span>' : '') + '</div>' +
           '<div>' + esc(j.model) + ' · Plan <b>' + j.plan + '</b>' + (j.act ? ' · ผลิตแล้ว ' + j.act + ' · เหลือ <b>' + left + '</b>' : '') + (j.date ? ' <span class="small muted">' + esc(j.date) + '</span>' : '') + '</div>' +
           '<div class="small ' + (bm ? 'muted' : '') + '" style="' + (bm ? '' : 'color:var(--amber)') + '">' + (bm ? 'BOM: ' + esc(bm) : '⚠️ ไม่พบรุ่นนี้ใน BOM — เลือกรุ่นเองได้') + '</div></button>';
-      }).join('') : '<div class="msg warn">ไม่พบ Job order ที่ตรงกับ “' + esc(q) + '”</div>');
+      }).join('') : '<div class="msg warn">ไม่พบ Job order ที่ตรงกับ “' + esc(q) + '”<div class="actions"><button class="btn primary" id="pkJNew2">➕ สร้าง Job ใหม่' + (bomModelFor(q) ? ' รุ่น ' + esc(bomModelFor(q)) : '') + '</button></div></div>');
 }
 function useJob(no) {
-  var j = ((JOBS && JOBS.list) || []).filter(function (x) { return x.no === no; })[0]; if (!j) return;
-  var bm = bomModelFor(j.model), left = Math.max(0, j.plan - j.act);
-  PK.job = { no: j.no, model: j.model, plan: j.plan, act: j.act };
+  var j = allJobs().filter(function (x) { return x.no === no; })[0]; if (!j) return;
+  var bm = (WHB && WHB.models[j.model]) ? j.model : bomModelFor(j.model), left = Math.max(0, j.plan - j.act);
+  PK.job = { no: j.no, model: j.model, plan: j.plan, act: j.act, app: j.app ? 1 : 0, by: j.by || '' };
   if (bm !== PK.model) PK.done = {};
   PK.model = bm; PK.qty = left || j.plan || 1; PK.src = 'job'; savePick(); renderPick();
   if (!bm) toast('ไม่พบรุ่น ' + j.model + ' ใน BOM — พิมพ์เลือกรุ่นเอง', 3500);
@@ -2562,6 +2605,7 @@ function bindPickSrc() {
   Array.prototype.forEach.call(document.querySelectorAll('[data-pksrc]'), function (b) {
     b.onclick = function () {
       PK.src = b.getAttribute('data-pksrc'); savePick(); renderPick();
+      if (PK.src === 'job') loadAppJobs().then(function () { if (S.tab === 'pick' && !PK.job) renderPick(); }, function () {});
       if (PK.src === 'job') loadJobs().then(function () { if (S.tab === 'pick') renderPick(); }, function () { if (S.tab === 'pick') renderPick(); });
     };
   });
@@ -2574,6 +2618,8 @@ function bindJobPick() {
   };
   ji.onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); var a = jobFind(ji.value).filter(function (j) { return !j.closed; }); if (a.length === 1) useJob(a[0].no); } };
   $('pkJClr').onclick = function () { PK.jq = ''; savePick(); renderPick(); };
+  $('pkJNew').onclick = function () { openCreateJob(PK.jq || ''); };
+  if ($('pkJNew2')) $('pkJNew2').onclick = function () { openCreateJob(PK.jq || ''); };
   $('pkJCam').onclick = function () {
     openCameraScanner(function (t) {
       var a = jobFind(t).filter(function (j) { return !j.closed; }); PK.jq = a.length ? t.trim() : t.trim(); savePick();
@@ -2581,6 +2627,7 @@ function bindJobPick() {
     }, { title: 'สแกน Job order' });
   };
   $('pkJReload').onclick = function () {
+    loadAppJobs().catch(function () {});
     loadJobs(true).then(function () { toast('โหลด Job order แล้ว'); }, function () { toast('โหลด Job order ไม่ได้ — ใช้ข้อมูลเดิมในเครื่อง', 3000); }).then(function () { if (S.tab === 'pick') renderPick(); });
     renderPick();
   };
@@ -2596,9 +2643,9 @@ function renderPick() {
   if (src === 'job' && !PK.job) {
     $('main').innerHTML = seg + jobPickHtml(); bindPickSrc(); bindJobPick(); return;
   }
-  var jobCard = src === 'job' && PK.job ? '<div class="pk-job"><div class="pk-jobt"><div><span class="small muted">📋 Job order</span> <b>' + esc(PK.job.no) + '</b></div>' +
+  var jobCard = src === 'job' && PK.job ? '<div class="pk-job"><div class="pk-jobt"><div><span class="small muted">' + (PK.job.app ? '🆕 Job สร้างในแอป' : '📋 Job order') + '</span> <b>' + esc(PK.job.no) + '</b></div>' +
     '<div class="small">รุ่นใน Job: ' + esc(PK.job.model) + ' · Plan ' + PK.job.plan + (PK.job.act ? ' · ผลิตแล้ว ' + PK.job.act + ' → เบิกส่วนที่เหลือ' : '') + '</div></div>' +
-    '<button class="btn sm" id="pkJChange">เปลี่ยน Job</button></div>' : '';
+    '<div class="pk-jobb"><button class="btn sm" id="pkJChange">เปลี่ยน Job</button>' + (PK.job.app ? '<button class="btn sm" id="pkJClose">✔ ปิด Job</button>' : '') + '</div></div>' : '';
   var head = seg + jobCard + '<div class="search"><div class="search-wrap">' +
       '<input id="pkModel" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="พิมพ์รุ่น เช่น QO3-250EZ30" value="' + esc(PK.model || '') + '">' +
       '<button class="clear' + (PK.model ? '' : ' hidden') + '" id="pkClr" aria-label="ล้าง">✕</button></div>' +
@@ -2633,6 +2680,12 @@ function renderPick() {
   $('main').innerHTML = head + body;
   bindPickSrc();
   if ($('pkJChange')) $('pkJChange').onclick = function () { PK.job = null; savePick(); renderPick(); };
+  if ($('pkJClose')) $('pkJClose').onclick = function () {
+    if (!confirm('ปิด Job ' + PK.job.no + '? (จะหายจากรายการ Job ของทุกเครื่อง)')) return;
+    var no = PK.job.no, btn = this; btn.disabled = true;
+    api('closePickJob', userName(), no).then(function (rows) { setAppJobs(rows); PK.job = null; savePick(); renderPick(); toast('ปิด Job ' + no + ' แล้ว'); },
+      function (e) { btn.disabled = false; toast(e.network ? 'ไม่มีเน็ต — ปิด Job ไม่ได้' : e.message, 3500); });
+  };
   var mi = $('pkModel'), sug = $('pkSug');
   function pickModel(m) { if (m !== PK.model) PK.done = {}; PK.model = m; PK.day = todayYmd(); if (src === 'model') PK.job = null; savePick(); renderPick(); }
   mi.oninput = function () {
