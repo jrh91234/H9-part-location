@@ -434,3 +434,8 @@ a.btn { text-decoration: none; color: inherit; display: block; }
 .rk.pick .rc { cursor: pointer; } .rk.pick .rc.free { background: #fff; box-shadow: inset 0 0 0 1px var(--muted); }
 .rk.ck .rc { cursor: pointer; } .rk.ck .rc.void { cursor: default; }
 .rk.ck .rc.on { background: var(--blue); box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--blue); animation: none; }
+.rk-nums { display: flex; gap: 3px; margin: 2px 0 0 27px; }
+.rk-nums span { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(5, 1fr); gap: 1px; padding: 0 4px; }
+.rk-nums i { font-style: normal; font-size: 8px; line-height: 1.1; color: var(--muted); text-align: center; white-space: nowrap; letter-spacing: -.3px; overflow: visible; }
+.rk-nums span:nth-child(2n) i:nth-child(5n) { color: var(--ink); font-weight: 700; }
+.rk-ax { margin-top: 1px; }

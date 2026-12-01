@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261201-1307'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261201-1310'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 var LV_LIST = Object.keys(LEVELS).map(Number).sort(function (a, b) { return b - a; }); // ชั้นบนสุดก่อน (เหมือนแผนผัง)
@@ -410,9 +410,16 @@ function rackFramed(cellFn, opts) {
     }
     return '<div class="rk-frame"><div class="rk-lvs">' + lvsHtml + '</div><div class="rk-bays">' + bays + '</div></div>';
   }
-  var ax = '';
-  for (var bj = 1; bj <= nb; bj++) ax += '<span><b>ล็อก ' + bj + '</b><i>' + ('0' + ((bj - 1) * RK_W + 1)).slice(-2) + '–' + ('0' + Math.min(bj * RK_W, MAX_COL)).slice(-2) + '</i></span>';
-  return '<div class="rk ' + (opts.cls || '') + '">' + frames.map(frame).join('<div class="rk-aisle">ทางเดิน</div>') + '<div class="rk-ax">' + ax + '</div></div>';
+  // ใต้ผัง: เลขช่องคู่ตรงคอลัมน์ (02 04 …) แล้วตามด้วยเลขล็อก
+  var nums = '', ax = '';
+  for (var bj = 1; bj <= nb; bj++) {
+    var n = '';
+    for (var cc = (bj - 1) * RK_W + 1; cc <= bj * RK_W; cc++) n += '<i>' + (cc % 2 === 0 && cc <= MAX_COL ? ('0' + cc).slice(-2) : '') + '</i>';
+    nums += '<span>' + n + '</span>';
+    ax += '<span><b>ล็อก ' + bj + '</b></span>';
+  }
+  return '<div class="rk ' + (opts.cls || '') + '">' + frames.map(frame).join('<div class="rk-aisle">ทางเดิน</div>') +
+    '<div class="rk-nums">' + nums + '</div><div class="rk-ax">' + ax + '</div></div>';
 }
 function rackHtml(mark, clickable) {
   var mlv = mark ? +(mark.match(/L(\d+)-/) || [])[1] : 0;
