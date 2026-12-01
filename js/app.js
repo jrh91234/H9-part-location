@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261201-1208'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261201-1307'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 var LV_LIST = Object.keys(LEVELS).map(Number).sort(function (a, b) { return b - a; }); // ชั้นบนสุดก่อน (เหมือนแผนผัง)
@@ -383,18 +383,40 @@ function cardHtml(p, toks, hit) {
       (p.loc !== p.loc0 && !p.isNew ? '<span class="tag chg">✏️ เปลี่ยนจาก Excel' + (p.loc0 ? ' (เดิม ' + esc(p.loc0.replace(/^H9-/, '')) + ')' : '') + '</span>' : '') + '</div></div></button>';
 }
 
-function rackHtml(mark, clickable) {
-  var rows = LV_LIST.map(function (lv) {
-    var cells = '';
-    for (var c = 1; c <= MAX_COL; c++) {
-      var loc = 'H9-L' + lv + '-' + ('0' + c).slice(-2), p = byLoc[loc];
-      var cls = c > LEVELS[lv] ? 'void' : p ? lnCls(p) : '';
-      cells += '<div class="rc ' + cls + (loc === mark ? ' on' : '') + '"></div>';
+// ======== ผังชั้นวาง: 2 โครง (L5–L8 แถวหลัง บน · L1–L4 แถวหน้า ล่าง) คั่นทางเดิน · กรอบละ 1 ล็อก (5 ช่อง × 4 ชั้น) ========
+// cellFn(lv, col, loc) → class ของช่อง (ไม่รวม 'rc') + attribute เพิ่ม · opts: { cls, clickable, markLv }
+var RK_W = 5;
+function rackFramed(cellFn, opts) {
+  opts = opts || {};
+  var nb = Math.ceil(MAX_COL / RK_W);
+  var frames = [LV_LIST.filter(function (l) { return l >= 5; }), LV_LIST.filter(function (l) { return l <= 4; })].filter(function (f) { return f.length; });
+  function frame(lvs) {
+    var lvsHtml = lvs.map(function (lv) {
+      return '<div class="rk-lv' + (opts.markLv === lv ? ' on' : '') + '"' + (opts.clickable ? ' data-lv="' + lv + '"' : '') + '>L' + lv + '</div>';
+    }).join('');
+    var bays = '';
+    for (var b = 1; b <= nb; b++) {
+      var any = false, rows = lvs.map(function (lv) {
+        var cells = '';
+        for (var c = (b - 1) * RK_W + 1; c <= b * RK_W; c++) {
+          var loc = 'H9-L' + lv + '-' + ('0' + c).slice(-2);
+          if (c > (LEVELS[lv] || 0)) { cells += '<div class="rc void"></div>'; continue; }
+          any = true; var r = cellFn(lv, c, loc) || {};
+          cells += '<div class="rc ' + (r.cls || '') + '"' + (r.attr || '') + '></div>';
+        }
+        return '<div class="rk-row"' + (opts.clickable ? ' data-lv="' + lv + '"' : '') + '>' + cells + '</div>';
+      }).join('');
+      bays += '<div class="rk-bay' + (any ? '' : ' empty') + '">' + rows + '</div>';
     }
-    var on = mark && mark.indexOf('H9-L' + lv + '-') === 0;
-    return '<div class="rack-row"' + (clickable ? ' data-lv="' + lv + '"' : '') + '><div class="rack-lv' + (on ? ' on' : '') + '">L' + lv + '</div><div class="rack-cells">' + cells + '</div></div>';
-  }).join('');
-  return '<div class="rack">' + rows + rackAxis() + '</div>';
+    return '<div class="rk-frame"><div class="rk-lvs">' + lvsHtml + '</div><div class="rk-bays">' + bays + '</div></div>';
+  }
+  var ax = '';
+  for (var bj = 1; bj <= nb; bj++) ax += '<span><b>ล็อก ' + bj + '</b><i>' + ('0' + ((bj - 1) * RK_W + 1)).slice(-2) + '–' + ('0' + Math.min(bj * RK_W, MAX_COL)).slice(-2) + '</i></span>';
+  return '<div class="rk ' + (opts.cls || '') + '">' + frames.map(frame).join('<div class="rk-aisle">ทางเดิน</div>') + '<div class="rk-ax">' + ax + '</div></div>';
+}
+function rackHtml(mark, clickable) {
+  var mlv = mark ? +(mark.match(/L(\d+)-/) || [])[1] : 0;
+  return rackFramed(function (lv, c, loc) { var p = byLoc[loc]; return { cls: (p ? lnCls(p) : '') + (loc === mark ? ' on' : '') }; }, { clickable: clickable, markLv: mlv });
 }
 
 function showDetail(p) {
@@ -437,15 +459,7 @@ function showDetail(p) {
 // ---------- 📍 เลือกช่องให้ Part (จากหน้ารายละเอียด) → ไปยืนยันในเมนู ⚙ ----------
 function openSlotPicker(p) {
   var empty = ALL_LOCS.filter(function (l) { return !byLoc[l]; });
-  var rows = LV_LIST.map(function (lv) {
-    var cells = '';
-    for (var c = 1; c <= MAX_COL; c++) {
-      var loc = 'H9-L' + lv + '-' + ('0' + c).slice(-2), q = byLoc[loc];
-      if (c > LEVELS[lv]) { cells += '<div class="rc void"></div>'; continue; }
-      cells += '<div class="rc ' + (q ? lnCls(q) : 'free') + (loc === p.loc ? ' on' : '') + '" data-pick="' + loc + '" title="' + loc + '"></div>';
-    }
-    return '<div class="rack-row"><div class="rack-lv">L' + lv + '</div><div class="rack-cells">' + cells + '</div></div>';
-  }).join('');
+  var rows = rackFramed(function (lv, c, loc) { var q = byLoc[loc]; return { cls: (q ? lnCls(q) : 'free') + (loc === p.loc ? ' on' : ''), attr: ' data-pick="' + loc + '" title="' + loc + '"' }; }, { cls: 'pick' });
   openModal('<h3>📍 เลือกช่องให้ ' + esc(p.code) + '</h3>' +
     '<div class="small muted" style="margin-bottom:8px">' + esc(p.name) + ' · ตอนนี้: <b>' + esc(p.loc || 'รอจัดพื้นที่') + '</b></div>' +
     '<label class="small muted">พิมพ์ช่อง</label>' +
@@ -453,7 +467,7 @@ function openSlotPicker(p) {
     '<div class="small" style="margin:10px 0 4px"><b>⬜ ช่องว่าง (' + empty.length + ')</b>' + (empty.length ? '' : ' <span class="muted">— ไม่มีช่องว่าง เลือกช่องที่มีของได้ (Part เดิมจะสลับ / ไปรอจัดพื้นที่)</span>') + '</div>' +
     (empty.length ? '<div class="pk-free">' + empty.map(function (l) { return '<button class="btn sm" data-pick="' + l + '">' + esc(l.replace(/^H9-/, '')) + '</button>'; }).join('') + '</div>' : '') +
     '<div class="small" style="margin:10px 0 4px"><b>หรือแตะในผัง</b> <span class="muted">(ขาว = ว่าง · สี = มี Part)</span></div>' +
-    '<div class="rack pick">' + rows + rackAxis() + '</div>' +
+    rows +
     '<div id="pkInfo" class="small"></div>' +
     '<div class="actions"><button class="btn" id="pkClose">ยกเลิก</button></div>');
   function go(loc) {
@@ -774,16 +788,10 @@ document.addEventListener('keydown', function (e) {
 
 function ckRackHtml() {
   var cur = ckMode() === 'slot' ? CK.cur : CK.pend && CK.pend.cand.length === 1 ? PARTS[CK.pend.cand[0]].loc : '';
-  var rows = LV_LIST.map(function (lv) {
-    var cells = '';
-    for (var c = 1; c <= MAX_COL; c++) {
-      var loc = 'H9-L' + lv + '-' + ('0' + c).slice(-2), s = locStatus(loc);
-      var cls = c > LEVELS[lv] || !byLoc[loc] ? 'void' : s ? 'ck-' + s : '';
-      cells += '<div class="rc ' + cls + (loc === cur ? ' on' : '') + '"' + (cls === 'void' ? '' : ' data-ck="' + loc + '"') + '></div>';
-    }
-    return '<div class="rack-row"><div class="rack-lv">L' + lv + '</div><div class="rack-cells">' + cells + '</div></div>';
-  }).join('');
-  return '<div class="rack ck">' + rows + rackAxis() + '</div>';
+  return rackFramed(function (lv, c, loc) {
+    var st = locStatus(loc), cls = !byLoc[loc] ? 'void' : st ? 'ck-' + st : '';
+    return { cls: cls + (loc === cur ? ' on' : ''), attr: cls === 'void' ? '' : ' data-ck="' + loc + '"' };
+  }, { cls: 'ck' });
 }
 
 function renderCheck() {
@@ -2314,22 +2322,7 @@ function pickGroupsHtml(list) {
 function rackPickHtml(plan) {
   var want = {}, got = {};
   plan.pick.forEach(function (a) { a.locs.forEach(function (p) { want[p.loc] = 1; if (PK.done[a.key]) got[p.loc] = 1; }); });
-  // แบ่งเป็นล็อกละ 5 ช่อง (เว้นช่องไฟระหว่างล็อก) · แยกโครง L5–L8 กับ L1–L4
-  var nb = Math.ceil(MAX_COL / BAY_W);
-  var rows = LV_LIST.map(function (lv) {
-    var bays = '';
-    for (var bi = 1; bi <= nb; bi++) {
-      var cells = '';
-      for (var c = (bi - 1) * BAY_W + 1; c <= bi * BAY_W; c++) {
-        var loc = 'H9-L' + lv + '-' + ('0' + c).slice(-2);
-        cells += '<div class="rc ' + (c > LEVELS[lv] ? 'void' : want[loc] ? (got[loc] ? 'pkd' : 'pk') : '') + '"></div>';
-      }
-      bays += '<div class="pm-bay">' + cells + '</div>';
-    }
-    return '<div class="rack-row' + (lv === 4 ? ' fsep' : '') + '"><div class="rack-lv">L' + lv + '</div><div class="pm-bays">' + bays + '</div></div>';
-  }).join('');
-  var ax = ''; for (var bj = 1; bj <= nb; bj++) ax += '<span>' + bj + '</span>';
-  return '<div class="rack pick-map">' + rows + '<div class="rack-axis"><div></div><div class="pm-ax">' + ax + '</div></div><div class="small muted center">ตัวเลขด้านล่าง = ล็อก (ล็อกละ 5 ช่อง)</div></div>';
+  return rackFramed(function (lv, c, loc) { return { cls: want[loc] ? (got[loc] ? 'pkd' : 'pk') : '' }; }, { cls: 'pick-map' });
 }
 // PK.done[key] = { at, by } (รุ่นเก่าเก็บเป็นเวลาอย่างเดียว)
 function doneInfo(k) { var d = PK.done[k]; return !d ? null : typeof d === 'object' ? d : { at: d, by: '' }; }

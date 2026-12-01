@@ -414,3 +414,23 @@ a.btn { text-decoration: none; color: inherit; display: block; }
 .job-row { margin-top: 6px; } .job-row.dim { opacity: .55; }
 .pk-sync { color: var(--muted); margin: 6px 0 2px; }
 .pk-jobb { display: flex; flex-direction: column; gap: 6px; }
+/* ผังแบบกรอบล็อก (5 ช่อง × 4 ชั้น) · 2 โครงคั่นทางเดิน */
+.rk { --rh: clamp(9px, 2.5vw, 16px); margin: 4px 0 12px; }
+.rk-frame { display: grid; grid-template-columns: 24px 1fr; gap: 3px; }
+.rk-lvs { display: flex; flex-direction: column; gap: 1px; padding: 4px 0; }
+.rk-lv { height: var(--rh); line-height: var(--rh); font-size: 10px; font-weight: 700; color: var(--muted); text-align: right; }
+.rk-lv.on { color: var(--red); }
+.rk-lv[data-lv], .rk-row[data-lv] { cursor: pointer; }
+.rk-bays { display: flex; gap: 3px; min-width: 0; }
+.rk-bay { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; border: 2px solid #a9bbd6; border-radius: 6px; padding: 2px; background: var(--card); }
+.rk-bay.empty { visibility: hidden; }
+.rk-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 1px; }
+.rk .rc { aspect-ratio: auto; height: var(--rh); }
+.rk-aisle { margin: 4px 0 4px 27px; height: 11px; line-height: 10px; font-size: 8px; letter-spacing: 2px; text-align: center; color: var(--muted); border-top: 1px dashed #c3cbd8; border-bottom: 1px dashed #c3cbd8; }
+.rk-ax { display: flex; gap: 3px; margin: 3px 0 0 27px; }
+.rk-ax span { flex: 1; min-width: 0; text-align: center; line-height: 1.15; }
+.rk-ax b { display: block; font-size: 9.5px; color: var(--muted); white-space: nowrap; }
+.rk-ax i { display: block; font-style: normal; font-size: 8px; color: #8a94a3; white-space: nowrap; }
+.rk.pick .rc { cursor: pointer; } .rk.pick .rc.free { background: #fff; box-shadow: inset 0 0 0 1px var(--muted); }
+.rk.ck .rc { cursor: pointer; } .rk.ck .rc.void { cursor: default; }
+.rk.ck .rc.on { background: var(--blue); box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--blue); animation: none; }
