@@ -440,3 +440,5 @@ a.btn { text-decoration: none; color: inherit; display: block; }
 .rk-nums span:nth-child(2n) i:nth-child(5n) { color: var(--ink); font-weight: 700; }
 .rk-ax { margin-top: 1px; }
 .wait-hd { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 4px 0; font: inherit; color: var(--ink); cursor: pointer; }
+.rk.chgmap .rc.chg { background: #8a4fd6; cursor: pointer; } .rk.chgmap .rc.dim { background: #cfd6e2; }
+.chg-row .l.chg-go { border: 0; background: var(--blue-soft); color: var(--blue); font: inherit; font-weight: 700; border-radius: 8px; padding: 4px 6px; cursor: pointer; }

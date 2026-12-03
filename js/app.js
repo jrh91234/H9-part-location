@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261203-0414'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261203-0425'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -1507,6 +1507,47 @@ function dupGroups() {
   ];
 }
 // ⏳ Part ที่รอจัดพื้นที่ (ยังไม่มีช่อง) — แตะ 📍 เลือกช่อง → ผังเลือกช่อง → ตัวแก้ด้านบน
+// 📋 ช่องที่เปลี่ยนจากไฟล์ Excel — ล่าสุดก่อน · กรองวันที่ / ค้นหา · ผังไฮไลต์ช่องที่เปลี่ยน · แตะช่อง = เปิดในตัวแก้
+function chgDayOk(at) {
+  var f = S.chgDate || ''; if (!f) return true;
+  var d = new Date(), z = function (n) { return ('0' + n).slice(-2); }, ymd = function (x) { return x.getFullYear() + '-' + z(x.getMonth() + 1) + '-' + z(x.getDate()); };
+  var day = String(at || '').slice(0, 10), today = ymd(d);
+  if (f === 'today') return day === today;
+  if (f === 'yday') return day === ymd(new Date(d.getTime() - 864e5));
+  if (f === '7d') return day >= ymd(new Date(d.getTime() - 6 * 864e5)) && day <= today;
+  return day === f;
+}
+function chgList() {
+  var q = String(S.chgQ || '').toUpperCase().trim();
+  return Object.keys(ASSIGN.rows || {}).map(function (l) {
+    var r = ASSIGN.rows[l], x = PARTS.filter(function (p) { return p.loc0 === l; })[0], now = byCode[r.code] && byCode[r.code][0];
+    return { loc: l, r: r, old: x ? x.code : '', oldName: x ? x.name : '', code: r.code || '', name: now ? now.name : '' };
+  }).filter(function (c) {
+    return chgDayOk(c.r.at) && (!q || (c.loc + ' ' + c.old + ' ' + c.code + ' ' + c.name + ' ' + c.oldName + ' ' + (c.r.by || '') + ' ' + (c.r.note || '')).toUpperCase().indexOf(q) >= 0);
+  }).sort(function (a, b) { return String(b.r.at || '').localeCompare(String(a.r.at || '')) || a.loc.localeCompare(b.loc); });
+}
+function chgCardHtml(changed) {
+  var n = changed.length, open = S.chgOpen;
+  var h = '<div class="set-card" id="chgCard"><button type="button" class="wait-hd" id="chgTog"><span>' + (open ? '▼' : '▶') + '</span> <b>📋 ช่องที่เปลี่ยนจาก Excel (' + n + ')</b> <span class="small muted">— ' + (open ? 'แตะเพื่อพับ' : 'แตะเพื่อดู') + '</span></button>';
+  if (!open) return h + '</div>';
+  if (!n) return h + '<div class="small muted">ยังไม่มี — ทุกช่องตรงตามไฟล์ Excel</div></div>';
+  var list = chgList(), set = {}; list.forEach(function (c) { set[c.loc] = 1; });
+  var f = S.chgDate || '';
+  h += '<div class="filters np-date">' + [['', 'ทั้งหมด'], ['today', 'วันนี้'], ['yday', 'เมื่อวาน'], ['7d', '7 วัน']].map(function (c) {
+      return '<button class="fchip' + (f === c[0] ? ' active' : '') + '" data-chgd="' + c[0] + '">' + c[1] + '</button>'; }).join('') +
+    '<input type="date" id="chgDay" class="np-day' + (/^\d{4}-/.test(f) ? ' active' : '') + '" value="' + (/^\d{4}-/.test(f) ? f : '') + '" max="' + nowLocal().slice(0, 10) + '"></div>' +
+    '<input id="chgQ" class="ed-note" type="text" autocomplete="off" autocapitalize="characters" placeholder="ค้นช่อง / รหัส / ชื่อ / คนแก้" value="' + esc(S.chgQ || '') + '">' +
+    '<div class="small muted" style="margin:6px 0 2px">ผังช่องที่เปลี่ยน (สีม่วง) · ' + list.length + (list.length !== n ? ' จาก ' + n : '') + ' ช่อง</div>' +
+    rackFramed(function (lv, c, loc) { var p = byLoc[loc]; return { cls: set[loc] ? 'chg' : (p ? 'dim' : ''), attr: set[loc] ? ' data-chgloc="' + loc + '"' : '' }; }, { cls: 'chgmap' });
+  h += list.length ? list.map(function (c) {
+    var r = c.r;
+    return '<div class="chg-row"><button class="l chg-go" data-chgloc="' + esc(c.loc) + '">' + esc(c.loc.replace(/^H9-/, '')) + '</button><div class="m">' +
+      '<div><span class="muted">เดิม:</span> ' + esc(c.old || 'ว่าง') + ' → <b>' + esc(c.code || 'ว่าง') + '</b>' + (c.name ? ' <span class="small muted">' + esc(c.name) + '</span>' : '') + '</div>' +
+      '<div class="small muted">' + (r.pending ? '<b style="color:var(--amber)">⏳ รอส่ง</b> · ' : '') + '👤 ' + esc(r.by || '-') + (r.at ? ' · ' + esc(String(r.at).replace('T', ' ').slice(0, 16)) : '') + (r.note ? ' · ' + esc(r.note) : '') + '</div></div>' +
+      '<button class="btn sm" data-revert="' + esc(c.loc) + '">↩ คืนค่า</button></div>';
+  }).join('') : '<div class="small muted">ไม่มีรายการในเงื่อนไขที่เลือก</div>';
+  return h + '<div class="actions"><button class="btn" id="chgCsv">⬇️ Export รายการที่เปลี่ยน</button></div></div>';
+}
 function waitCardHtml() {
   var all = PARTS.filter(function (p) { return !p.loc; }), q = String(S.waitQ || '').toUpperCase().trim();
   var list = all.filter(function (p) { return !q || (p.code + ' ' + p.name + ' ' + (p.spec || '') + ' ' + (p.grp || '')).toUpperCase().indexOf(q) >= 0; })
@@ -1614,14 +1655,7 @@ function renderSettings() {
         (n.pending ? '' : '<button class="btn sm" data-npdel="' + esc(n.code) + '">🗑</button>') + '</div></div>';
     }).join('') + '<div class="actions"><button class="btn" id="npCsv">⬇️ Export ' + (npf ? 'ตามวันที่ที่เลือก (' + npShown.length + ')' : 'รายการ Part ใหม่') + '</button></div>'
       : NEWP.length ? '' : '<div class="small muted">ยังไม่มี — สแกน Part ที่ไม่มีในระบบแล้วกด "➕ แจ้ง Part ใหม่"</div>') + '</div>';
-  var list = '<div class="set-card"><h4>📋 ช่องที่เปลี่ยนจาก Excel (' + changed.length + ')</h4>' +
-    (changed.length ? changed.map(function (l) {
-      var r = ASSIGN.rows[l], x = PARTS.filter(function (p) { return p.loc0 === l; })[0];
-      return '<div class="chg-row"><div class="l">' + esc(l.replace(/^H9-/, '')) + '</div><div class="m">' +
-        '<div><span class="muted">Excel:</span> ' + esc(x ? x.code : 'ว่าง') + ' → <b>' + esc(r.code || 'ว่าง') + '</b></div>' +
-        '<div class="small muted">' + (r.pending ? '<b style="color:var(--amber)">⏳ รอส่ง</b> · ' : '') + esc(r.by || '') + (r.at ? ' · ' + esc(String(r.at).replace('T', ' ').slice(0, 16)) : '') + (r.note ? ' · ' + esc(r.note) : '') + '</div></div>' +
-        '<button class="btn sm" data-revert="' + esc(l) + '">↩ คืนค่า</button></div>';
-    }).join('') : '<div class="small muted">ยังไม่มี — ทุกช่องตรงตามไฟล์ Excel</div>') + '</div>';
+  var list = chgCardHtml(changed);
 
   $('main').innerHTML =
     '<div class="set-head"><button class="btn sm" id="setBack">← กลับ</button><b>⚙ ตั้งค่า</b><button class="btn sm" id="setLock">🔒 ออก</button></div>' +
@@ -1634,7 +1668,7 @@ function renderSettings() {
     edit +
     '<div class="set-card"><h4>⬇️ Export ข้อมูล Location / Part</h4><div class="small muted">ไฟล์ Excel (.xlsx) 3 ชีท: Location ทั้งหมด ' + ALL_LOCS.length + ' ช่อง (รวมช่องว่าง) · Part ทั้งหมด ' + PARTS.length + ' รายการ (รวมรอจัดพื้นที่) · สรุป — ข้อมูลปัจจุบันรวมการเปลี่ยนช่องแล้ว</div>' +
       '<div class="actions"><button class="btn primary" id="xlsxExp">⬇️ Export Excel</button></div></div>' +
-    waitCardHtml() + dupCardHtml() + newList + list +
+    list + waitCardHtml() + dupCardHtml() + newList +
     (api_ ? '<div class="set-card"><h4>🕘 ประวัติการเปลี่ยน</h4><div id="logBox"><button class="btn" id="logLoad">ดูประวัติล่าสุด</button></div></div>' : '') +
     '<details class="set-card" data-k="adv"' + detOpen('adv', false) + '><summary><b>ขั้นสูง</b></summary>' +
       '<label class="small muted">Apps Script URL (/exec) — ว่าง = ใช้ค่าใน js/config.js</label>' +
@@ -1644,6 +1678,21 @@ function renderSettings() {
   // ----- ผูกปุ่ม -----
   $('setBack').onclick = function () { setTab('search'); };
   // แตะ Part ในรายการซ้ำ → เปิดช่องนั้นในตัวแก้ด้านบน (เปลี่ยน / เอาออก) · Part ที่รอจัดพื้นที่ → เลือกช่องให้
+  if ($('chgTog')) $('chgTog').onclick = function () { S.chgOpen = !S.chgOpen; renderSettings(); if (S.chgOpen && $('chgCard')) $('chgCard').scrollIntoView({ block: 'start', behavior: 'smooth' }); };
+  Array.prototype.forEach.call(document.querySelectorAll('[data-chgd]'), function (b) { b.onclick = function () { S.chgDate = b.getAttribute('data-chgd'); renderSettings(); }; });
+  if ($('chgDay')) $('chgDay').onchange = function () { S.chgDate = this.value || ''; renderSettings(); };
+  if ($('chgQ')) $('chgQ').oninput = function () {
+    S.chgQ = this.value; var pos = this.selectionStart; renderSettings();
+    var n = $('chgQ'); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch (e) { /* ok */ } }
+  };
+  Array.prototype.forEach.call(document.querySelectorAll('[data-chgloc]'), function (b) {
+    b.onclick = function () { S.ed = { loc: b.getAttribute('data-chgloc'), code: '', mode: 'swap', q: '', note: '' }; renderSettings(); window.scrollTo(0, 0); };
+  });
+  if ($('chgCsv')) $('chgCsv').onclick = function () {
+    var rows = [['Location', 'เดิม (Excel)', 'ชื่อเดิม', 'ตอนนี้', 'ชื่อ', 'แก้โดย', 'เวลา', 'หมายเหตุ', 'สถานะ']];
+    chgList().forEach(function (c) { rows.push([c.loc, c.old || 'ว่าง', c.oldName, c.code || 'ว่าง', c.name, c.r.by || '', String(c.r.at || '').replace('T', ' ').slice(0, 16), c.r.note || '', c.r.pending ? 'รอส่ง' : '']); });
+    downloadCsv('H9-changes-' + nowLocal().slice(0, 10) + '.csv', rows);
+  };
   if ($('waitTog')) $('waitTog').onclick = function () { S.waitOpen = !S.waitOpen; renderSettings(); if (S.waitOpen && $('waitCard')) $('waitCard').scrollIntoView({ block: 'start', behavior: 'smooth' }); };
   if ($('waitQ')) $('waitQ').oninput = function () {
     S.waitQ = this.value; var pos = this.selectionStart; renderSettings();
