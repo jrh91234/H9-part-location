@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261203-0412'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261203-0414'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -552,7 +552,7 @@ function summaryHtml() {
     return row(['L' + l, LEVELS[l], u, LEVELS[l] - u]);
   });
   var open = store('h9pl_sum') === '1';
-  return '<details class="sum" id="sumBox"' + (open ? ' open' : '') + '><summary>' +
+  return '<details class="sum" id="sumBox" data-k="sum"' + (open ? ' open' : '') + '><summary>' +
       '<div class="tiles">' + tile(slots, 'ช่องทั้งหมด') + tile(used, 'ช่องที่มี Part') + tile(slots - used, 'ช่องว่าง', slots - used ? 'warn' : '') +
         tile(PARTS.length, 'Part ทั้งหมด') + tile(withLoc, 'มี Location') + tile(waiting, 'รอจัดพื้นที่ ›', waiting ? 'warn' : '', 'waitTile') + '</div>' +
       '<div class="sum-more">📊 ดูสรุปแยก Line / ชั้น / กลุ่ม</div></summary>' +
@@ -1524,6 +1524,18 @@ function waitCardHtml() {
       '<div class="actions"><button class="btn" id="waitCsv">⬇️ Export รายการรอจัดพื้นที่</button></div>'
       : '<div class="small muted">ไม่มี — ทุก Part มีช่องแล้ว</div>') + '</div>';
 }
+// หัวข้อพับ/กาง (<details>): แอปสลับเอง + จำสถานะ — บน iPhone กดแล้วไม่กาง และหน้ารีเฟรชเบื้องหลัง (เช่นตอนซิงค์) ทำให้พับกลับ
+S.openD = S.openD || {};
+function detOpen(k, def) { var o = S.openD[k]; return (o === undefined ? def : o) ? ' open' : ''; }
+document.addEventListener('click', function (e) {
+  var sm = e.target.closest && e.target.closest('summary'); if (!sm) return;
+  var d = sm.parentNode; if (!d || d.tagName !== 'DETAILS' || !d.getAttribute('data-k')) return;
+  e.preventDefault();
+  var k = d.getAttribute('data-k'), on = !d.open;
+  if (on) d.setAttribute('open', ''); else d.removeAttribute('open');
+  S.openD[k] = on;
+  if (k === 'sum') store('h9pl_sum', on ? '1' : '0');
+});
 function dupCardHtml() {
   var G = dupGroups(), nErr = 0, nAll = 0;
   G.forEach(function (x) { nAll += x.g.length; if (x.lvl === 'err') nErr += x.g.length; });
@@ -1531,7 +1543,7 @@ function dupCardHtml() {
   return '<div class="set-card" id="dupCard"><h4>🔍 เช็ค Part ซ้ำ</h4>' +
     '<div class="msg ' + (nErr ? 'err' : 'ok') + ' small">' + (nErr ? '❗ เจอที่ผิดกติกา ' + nErr + ' กลุ่ม — ควรแก้' : '✅ ไม่มีรหัสซ้ำช่อง และไม่มีช่องที่มี 2 Part') + '</div>' +
     G.map(function (x) {
-      return '<details class="dup-sec ' + x.lvl + '" data-dup="' + x.id + '"' + (open[x.id] || (x.lvl === 'err' && x.g.length) ? ' open' : '') + '><summary><b>' + x.t + '</b> <span class="dup-n">' + x.g.length + '</span>' +
+      return '<details class="dup-sec ' + x.lvl + '" data-k="dup-' + x.id + '"' + detOpen('dup-' + x.id, x.lvl === 'err' && x.g.length > 0) + '><summary><b>' + x.t + '</b> <span class="dup-n">' + x.g.length + '</span>' +
         '<div class="small muted">' + x.d + '</div></summary>' +
         (x.g.length ? x.g.map(function (g) {
           return '<div class="dup-g">' + g.parts.map(function (p) {
@@ -1624,16 +1636,13 @@ function renderSettings() {
       '<div class="actions"><button class="btn primary" id="xlsxExp">⬇️ Export Excel</button></div></div>' +
     waitCardHtml() + dupCardHtml() + newList + list +
     (api_ ? '<div class="set-card"><h4>🕘 ประวัติการเปลี่ยน</h4><div id="logBox"><button class="btn" id="logLoad">ดูประวัติล่าสุด</button></div></div>' : '') +
-    '<details class="set-card"><summary><b>ขั้นสูง</b></summary>' +
+    '<details class="set-card" data-k="adv"' + detOpen('adv', false) + '><summary><b>ขั้นสูง</b></summary>' +
       '<label class="small muted">Apps Script URL (/exec) — ว่าง = ใช้ค่าใน js/config.js</label>' +
       '<input id="setApi" class="ed-note" type="url" placeholder="https://script.google.com/macros/s/…/exec" value="' + esc(store('h9pl_api_url') || '') + '">' +
       '<div class="actions"><button class="btn" id="setApiSave">บันทึก URL</button></div></details>';
 
   // ----- ผูกปุ่ม -----
   $('setBack').onclick = function () { setTab('search'); };
-  Array.prototype.forEach.call(document.querySelectorAll('[data-dup]'), function (d) {
-    d.ontoggle = function () { S.dupOpen = S.dupOpen || {}; S.dupOpen[d.getAttribute('data-dup')] = d.open; };
-  });
   // แตะ Part ในรายการซ้ำ → เปิดช่องนั้นในตัวแก้ด้านบน (เปลี่ยน / เอาออก) · Part ที่รอจัดพื้นที่ → เลือกช่องให้
   if ($('waitTog')) $('waitTog').onclick = function () { S.waitOpen = !S.waitOpen; renderSettings(); if (S.waitOpen && $('waitCard')) $('waitCard').scrollIntoView({ block: 'start', behavior: 'smooth' }); };
   if ($('waitQ')) $('waitQ').oninput = function () {
@@ -2722,7 +2731,7 @@ function renderPick() {
       (plan.pick.length ? '<div class="count pk-routehd"><span>📍 หยิบจากชั้นวาง H9 — เรียงตามล็อก เดินทางเดียว</span>' +
         '<button class="btn sm" id="pkDir">⇄ เริ่มจากช่อง ' + (PK.dir === -1 ? '40' : '01') + '</button></div>' + pickGroupsHtml(plan.pick) : '') +
       (plan.wait.length ? '<div class="count"><span>⏳ มีใน H9 แต่ยังรอจัดพื้นที่</span></div>' + plan.wait.map(function (a, i) { return pickRowHtml(a, plan.pick.length + i); }).join('') : '') +
-      (plan.other.length ? '<details class="pk-other"><summary>📦 ไม่มีในชั้นวาง H9 ' + plan.other.length + ' รายการ (หยิบที่อื่น)</summary>' +
+      (plan.other.length ? '<details class="pk-other" data-k="pkother"' + detOpen('pkother', false) + '><summary>📦 ไม่มีในชั้นวาง H9 ' + plan.other.length + ' รายการ (หยิบที่อื่น)</summary>' +
         plan.other.map(function (a) { return '<div class="pk-o"><b>' + esc(a.comp) + '</b> · ' + esc(a.desc) + '<span>× ' + esc(fmtQ(a.need)) + ' ' + esc(a.unit) + '</span></div>'; }).join('') + '</details>' : '');
   }
   $('main').innerHTML = head + body;
