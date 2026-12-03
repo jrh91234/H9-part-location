@@ -14,7 +14,7 @@ const LOG_HEADERS = ['at', 'by', 'action', 'location', 'old_code', 'new_code', '
 const NEW_SHEET = 'NewParts'; // Part ที่สแกนเจอแต่ไม่มีในระบบ (แจ้งจากหน้าเว็บ) — เก็บไว้ทำ Location
 const NEW_HEADERS = ['reported_at', 'reported_by', 'part_code', 'name', 'found_at', 'note', 'raw_scan', 'spec'];
 const PICK_SHEET = 'Picks'; // ใบเบิก (หน้า 🧾 เบิก) — ทุกเครื่องเห็นว่ารายการไหนเบิกแล้ว
-const PICK_HEADERS = ['pick_id', 'item_key', 'part_code', 'qty', 'unit', 'status', 'by', 'at', 'model', 'job'];
+const PICK_HEADERS = ['pick_id', 'item_key', 'part_code', 'qty', 'unit', 'status', 'by', 'at', 'model', 'job', 'crew', 'total', 'order_qty'];
 const PJOB_SHEET = 'PickJobs'; // Job ที่สร้างในแอป (ตอนไม่มี Job order ให้เลือก) — ไม่แตะระบบ Job-order-tracking
 const PJOB_HEADERS = ['job_no', 'model', 'qty', 'status', 'created_by', 'created_at', 'closed_by', 'closed_at', 'note'];
 const TZ = 'Asia/Bangkok';
@@ -27,7 +27,7 @@ const API_ACTIONS = { ping: ping, checkPin: checkPin, getAssignments: getAssignm
   revertAssignment: revertAssignment, getLog: getLog,
   reportNewPart: reportNewPart, getNewParts: getNewParts, deleteNewPart: deleteNewPart,
   getPicks: getPicks, pickItem: pickItem, unpickItem: unpickItem, resetPicks: resetPicks,
-  getPickJobs: getPickJobs, createPickJob: createPickJob, closePickJob: closePickJob };
+  getPickStats: getPickStats, getPickJobs: getPickJobs, createPickJob: createPickJob, closePickJob: closePickJob };
 
 function doPost(e) {
   let out;
@@ -269,7 +269,14 @@ function deleteNewPart(pin, by, code) {
 // ======================= 🧾 ใบเบิก (Picks) =======================
 // 1 ใบเบิก = pick_id (เช่น JOB:MO-20261130-004275 หรือ M:รุ่น|จำนวน|วันที่) · 1 แถว = 1 รายการในใบเบิก
 // status: picked = เบิกแล้ว · undone = ยกเลิก (เก็บแถวไว้เป็นประวัติ ไม่ลบ)
-function pickSheet_() { return sheetWith_(PICK_SHEET, PICK_HEADERS); }
+function pickSheet_() {
+  const sh = sheetWith_(PICK_SHEET, PICK_HEADERS);
+  if (sh.getLastColumn() < PICK_HEADERS.length) { // ชีตเวอร์ชันเก่า: เติมหัวคอลัมน์ใหม่ต่อท้าย
+    sh.getRange(1, 1, 1, PICK_HEADERS.length).setValues([PICK_HEADERS]);
+    sh.getRange(1, 1, sh.getMaxRows(), PICK_HEADERS.length).setNumberFormat('@');
+  }
+  return sh;
+}
 function cleanId_(v, n) { return String(v || '').trim().slice(0, n || 120); }
 function readPicks_(sh, pickId) {
   const n = sh.getLastRow() - 1;
@@ -299,7 +306,8 @@ function pickItem(by, pickId, item) {
     const sh = pickSheet_(), rows = readPicks_(sh, pickId);
     const cur = rows.filter(function (r) { return r.key === key; })[0];
     if (cur && cur.status === 'picked') return { conflict: { key: key, by: cur.by, at: cur.at }, rows: publicPicks_(rows) };
-    const vals = [pickId, key, cleanId_(item.code, 40), cleanId_(item.qty, 20), cleanId_(item.unit, 20), 'picked', by, now_(), cleanId_(item.model, 60), cleanId_(item.job, 60)];
+    const vals = [pickId, key, cleanId_(item.code, 40), cleanId_(item.qty, 20), cleanId_(item.unit, 20), 'picked', by, now_(), cleanId_(item.model, 60), cleanId_(item.job, 60),
+      cleanId_(item.crew, 10), cleanId_(item.total, 10), cleanId_(item.orderQty, 10)];
     if (cur) sh.getRange(cur.row, 1, 1, PICK_HEADERS.length).setValues([vals]); else sh.appendRow(vals);
     return { rows: publicPicks_(readPicks_(sh, pickId)) };
   } finally {
@@ -390,4 +398,42 @@ function closePickJob(by, no) {
   } finally {
     lock.releaseLock();
   }
+}
+
+
+// ======================= 📊 Dashboard: เวลาจัดพาร์ท =======================
+// 1 รอบ = 1 ใบเบิก · เวลาจัด = ติ๊กครั้งแรก → ติ๊กครั้งสุดท้าย
+// กะ (เหมือนระบบ H9-barcode-record): 08:00–19:59 = กะเช้า · 20:00–07:59 = กะดึก (หลังเที่ยงคืนนับเป็นวันผลิตของเมื่อวาน)
+function parseTs_(t) {
+  const m = String(t || '').match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})/);
+  return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) : null;
+}
+function shiftOf_(d) {
+  const h = d.getHours(), day = new Date(d.getTime());
+  if (h < 8) day.setDate(day.getDate() - 1);
+  return { date: Utilities.formatDate(day, TZ, 'yyyy-MM-dd'), win: h >= 8 && h < 20 ? 'day' : 'night' };
+}
+/** สรุปรอบจัดพาร์ท ตามวันผลิต from..to (yyyy-MM-dd) */
+function getPickStats(from, to) {
+  from = String(from || ''); to = String(to || '9999');
+  const sh = pickSheet_(), n = sh.getLastRow() - 1;
+  if (n <= 0) return [];
+  const rows = sh.getRange(2, 1, n, PICK_HEADERS.length).getValues(), g = {};
+  rows.forEach(function (r) {
+    if (String(r[5]) !== 'picked') return;
+    const id = String(r[0]), at = ts_(r[7]), d = parseTs_(at); if (!id || !d) return;
+    const s = g[id] = g[id] || { id: id, job: '', model: '', orderQty: '', total: 0, n: 0, first: at, last: at, by: {}, crew: {} };
+    s.n++; if (at < s.first) s.first = at; if (at > s.last) s.last = at;
+    s.by[String(r[6])] = (s.by[String(r[6])] || 0) + 1;
+    if (r[10]) s.crew[String(r[10])] = 1;
+    if (r[9]) s.job = String(r[9]); if (r[8]) s.model = String(r[8]);
+    if (Number(r[11]) > s.total) s.total = Number(r[11]);
+    if (r[12]) s.orderQty = String(r[12]);
+  });
+  return Object.keys(g).map(function (k) {
+    const s = g[k], f = parseTs_(s.first), l = parseTs_(s.last), sf = shiftOf_(f);
+    return { id: s.id, job: s.job, model: s.model, orderQty: s.orderQty, total: s.total, n: s.n, first: s.first, last: s.last,
+      sec: Math.round((l - f) / 1000), date: sf.date, win: sf.win, crew: Object.keys(s.crew).join('/'), by: s.by };
+  }).filter(function (s) { return s.date >= from && s.date <= to; })
+    .sort(function (a, b) { return a.first < b.first ? 1 : -1; });
 }

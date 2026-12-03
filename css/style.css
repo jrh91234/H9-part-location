@@ -442,3 +442,20 @@ a.btn { text-decoration: none; color: inherit; display: block; }
 .wait-hd { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 4px 0; font: inherit; color: var(--ink); cursor: pointer; }
 .rk.chgmap .rc.chg { background: #8a4fd6; cursor: pointer; } .rk.chgmap .rc.dim { background: #cfd6e2; }
 .chg-row .l.chg-go { border: 0; background: var(--blue-soft); color: var(--blue); font: inherit; font-weight: 700; border-radius: 8px; padding: 4px 6px; cursor: pointer; }
+/* ☰ เมนู + 📈 Dashboard */
+.menu-btn { font-size: 20px; padding: 4px 14px; }
+.menu-list { display: grid; gap: 6px; margin: 6px 0 10px; }
+.menu-it { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; font: inherit; font-size: 17px; font-weight: 600; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); }
+.menu-it span { font-size: 22px; width: 28px; text-align: center; }
+.menu-it.on { border-color: var(--blue); background: var(--blue-soft); color: var(--blue); }
+.dash-note { margin: 2px 2px 10px; }
+.dash-tiles { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 12px; }
+.dash-tiles .stat { background: var(--blue-soft); border-radius: 12px; padding: 10px; text-align: center; color: var(--blue); }
+.dash-tiles .stat b { display: block; font-size: 20px; }
+.dash-tiles .stat span { font-size: 12px; }
+.dash-t { width: 100%; border-collapse: collapse; font-size: 13px; }
+.dash-t th, .dash-t td { border-top: 1px solid var(--line); padding: 6px 4px; text-align: left; vertical-align: top; }
+.dash-t th { color: var(--muted); font-weight: 600; }
+.dash-o { border-top: 1px solid var(--line); padding: 8px 0; overflow-wrap: anywhere; }
+.dash-oh { display: flex; justify-content: space-between; gap: 8px; }
+.dash-dur { font-weight: 800; color: var(--blue); white-space: nowrap; }

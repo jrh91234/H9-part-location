@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261203-0425'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261203-0750'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -273,25 +273,137 @@ function render() {
     '<div class="top"><div class="brand">📍 H9 Part Location <span class="ver">v' + esc(APP_VERSION) + '</span></div>' +
       '<span class="chip net hidden" id="netChip"></span>' +
       '<button class="chip user" id="appUser" aria-label="ผู้ใช้งาน">👤 ' + esc(userName()) + '</button>' +
-      '<button class="chip" id="appQr" aria-label="QR ลิงก์เข้าหน้าเว็บ">🔗</button>' +
-      '<button class="chip' + (S.tab === 'settings' ? ' on' : '') + '" id="appSet" aria-label="ตั้งค่า">⚙</button></div>' +
+      '<button class="chip menu-btn' + (/^(settings|kd|dash)$/.test(S.tab) ? ' on' : '') + '" id="appMenu" aria-label="เมนู">☰</button></div>' +
     '<div class="tabs">' +
       '<button data-tab="search" class="' + (S.tab === 'search' ? 'active' : '') + '"><i>🔎</i>ค้นหา</button>' +
       '<button data-tab="pick" class="' + (S.tab === 'pick' ? 'active' : '') + '"><i>🧾</i>เบิก</button>' +
       '<button data-tab="check" class="' + (S.tab === 'check' ? 'active' : '') + '"><i>✅</i>ไล่เช็ค</button>' +
-      '<button data-tab="kd" class="' + (S.tab === 'kd' ? 'active' : '') + '"><i>📊</i>Kingdee</button>' +
       '<button data-tab="map" class="' + (S.tab === 'map' ? 'active' : '') + '"><i>🗂</i>ผัง</button>' +
     '</div><main id="main"></main>';
   Array.prototype.forEach.call(document.querySelectorAll('[data-tab]'), function (b) {
     b.onclick = function () { setTab(b.getAttribute('data-tab')); };
   });
-  $('appQr').onclick = function () {
-    showQr(APP_URL, 'H9 Part Location', 'สแกน QR นี้ด้วยกล้องมือถือเพื่อเปิดแอปค้นหา Part ↔ Location');
-  };
-  $('appSet').onclick = function () { openSettings(); };
+  $('appMenu').onclick = openMainMenu;
   $('appUser').onclick = openUserMenu;
   updateNet();
-  if (S.tab === 'search') renderSearch(); else if (S.tab === 'check') renderCheck(); else if (S.tab === 'settings') renderSettings(); else if (S.tab === 'kd') renderKd(); else if (S.tab === 'pick') renderPick(); else renderMap();
+  if (S.tab === 'search') renderSearch(); else if (S.tab === 'check') renderCheck(); else if (S.tab === 'settings') renderSettings(); else if (S.tab === 'kd') renderKd(); else if (S.tab === 'pick') renderPick(); else if (S.tab === 'dash') renderDash(); else renderMap();
+}
+// ☰ เมนูรวม (เมนูเริ่มเยอะ — แถบล่างเหลือที่ใช้บ่อย)
+function openMainMenu() {
+  var items = [['search', '🔎', 'ค้นหา'], ['pick', '🧾', 'เบิกพาร์ท'], ['check', '✅', 'ไล่เช็ค'], ['map', '🗂', 'ผัง'],
+    ['kd', '📊', 'Kingdee (ยอดคงคลัง)'], ['dash', '📈', 'Dashboard เวลาจัดพาร์ท'], ['settings', '⚙', 'ตั้งค่า (ใส่รหัส)'], ['qr', '🔗', 'QR ลิงก์เข้าแอป'], ['user', '👤', 'เปลี่ยนชื่อผู้ใช้ (' + userName() + ')']];
+  openModal('<h3>☰ เมนู</h3><div class="menu-list">' + items.map(function (m) {
+    return '<button class="menu-it' + (S.tab === m[0] ? ' on' : '') + '" data-mm="' + m[0] + '"><span>' + m[1] + '</span>' + esc(m[2]) + '</button>';
+  }).join('') + '</div><div class="small muted center">v' + esc(APP_VERSION) + '</div><div class="actions"><button class="btn" id="mmClose">ปิด</button></div>');
+  $('mmClose').onclick = closeModal;
+  Array.prototype.forEach.call(document.querySelectorAll('[data-mm]'), function (b) {
+    b.onclick = function () {
+      var k = b.getAttribute('data-mm'); closeModal();
+      if (k === 'settings') openSettings();
+      else if (k === 'qr') showQr(APP_URL, 'H9 Part Location', 'สแกน QR นี้ด้วยกล้องมือถือเพื่อเปิดแอปค้นหา Part ↔ Location');
+      else if (k === 'user') openUserMenu();
+      else setTab(k);
+    };
+  });
+}
+// ======== 📈 Dashboard: เวลาจัดพาร์ท (ติ๊กครั้งแรก → ครั้งสุดท้าย ของแต่ละใบเบิก) ========
+// กะเหมือนระบบ H9-barcode-record: 08:00–19:59 กะเช้า · 20:00–07:59 กะดึก (หลังเที่ยงคืน = วันผลิตของเมื่อวาน)
+// ชื่อทีม Shift A/B ใช้ค่าเดียวกับแอป Barcode record ในเครื่อง (localStorage current_shift — โดเมนเดียวกัน)
+function curCrew() { var m = String(store('current_shift') || '').trim().toUpperCase().match(/^(?:SHIFT\s*)?([AB])$/); return m ? m[1] : ''; }
+function prodDate(d) { d = new Date(d || Date.now()); if (d.getHours() < 8) d.setDate(d.getDate() - 1); return nowLocalOf(d).slice(0, 10); }
+function nowLocalOf(d) { var z = function (n) { return ('0' + n).slice(-2); }; return d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()) + 'T' + z(d.getHours()) + ':' + z(d.getMinutes()) + ':' + z(d.getSeconds()); }
+function fmtDur(sec) {
+  sec = Math.max(0, Math.round(sec || 0));
+  var h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s2 = sec % 60;
+  return h ? h + ' ชม. ' + m + ' นาที' : m ? m + ' นาที' + (m < 10 && s2 ? ' ' + s2 + ' วิ' : '') : s2 + ' วิ';
+}
+function winLbl(w) { return w === 'night' ? '🌙 กะดึก' : '☀️ กะเช้า'; }
+function ddmm(ymd) { var m = String(ymd).match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[3] + '/' + m[2] : ymd; }
+var DASH = { key: '', rows: null, err: '', loading: false };
+function dashRange() {
+  var f = S.dr || 'today', t = prodDate(), back = function (n) { return prodDate(Date.now() - n * 864e5); };
+  if (f === 'today') return [t, t];
+  if (f === 'yday') return [back(1), back(1)];
+  if (f === '7d') return [back(6), t];
+  if (f === '30d') return [back(29), t];
+  return [f, f];
+}
+function loadDash(force) {
+  var r = dashRange(), key = r.join('|');
+  if (!apiUrl()) { DASH.err = 'ยังไม่ได้ต่อ Google Sheet'; return; }
+  if (DASH.loading || (!force && DASH.key === key && DASH.rows)) return;
+  DASH.loading = true; DASH.err = '';
+  api('getPickStats', r[0], r[1]).then(function (rows) { DASH = { key: key, rows: rows || [], err: '', loading: false, at: Date.now() }; if (S.tab === 'dash') renderDash(); },
+    function (e) { DASH.loading = false; DASH.err = e.network ? 'ไม่มีเน็ต' : e.message; if (S.tab === 'dash') renderDash(); });
+}
+function dashAgg(rows) {
+  var sh = {}, ppl = {}, tot = { n: 0, sec: 0, items: 0, timed: 0 };
+  rows.forEach(function (r) {
+    var timed = r.n >= 2;
+    tot.n++; tot.items += r.n; if (timed) { tot.sec += r.sec; tot.timed++; }
+    var k = r.date + '|' + r.win + '|' + (r.crew || '');
+    var g = sh[k] = sh[k] || { date: r.date, win: r.win, crew: r.crew, n: 0, sec: 0, items: 0, timed: 0 };
+    g.n++; g.items += r.n; if (timed) { g.sec += r.sec; g.timed++; }
+    Object.keys(r.by || {}).forEach(function (b) { var q = ppl[b] = ppl[b] || { name: b, items: 0, orders: 0 }; q.items += r.by[b]; q.orders++; });
+  });
+  return { tot: tot, shifts: Object.keys(sh).map(function (k) { return sh[k]; }).sort(function (a, b) { return (b.date + b.win).localeCompare(a.date + a.win); }),
+    people: Object.keys(ppl).map(function (k) { return ppl[k]; }).sort(function (a, b) { return b.items - a.items; }) };
+}
+function renderDash() {
+  var r = dashRange(), key = r.join('|'), f = S.dr || 'today', rows = DASH.key === key ? DASH.rows : null;
+  if (!rows && !DASH.loading) setTimeout(function () { loadDash(); }, 0);
+  var crew = curCrew();
+  var h = '<div class="set-head"><b>📈 Dashboard เวลาจัดพาร์ท</b><button class="btn sm" id="dashRe">🔄</button></div>' +
+    '<div class="filters np-date">' + [['today', 'วันนี้'], ['yday', 'เมื่อวาน'], ['7d', '7 วัน'], ['30d', '30 วัน']].map(function (c) {
+      return '<button class="fchip' + (f === c[0] ? ' active' : '') + '" data-dr="' + c[0] + '">' + c[1] + '</button>'; }).join('') +
+    '<input type="date" id="dashDay" class="np-day' + (/^\d{4}-/.test(f) ? ' active' : '') + '" value="' + (/^\d{4}-/.test(f) ? f : '') + '" max="' + nowLocal().slice(0, 10) + '"></div>' +
+    '<div class="small muted dash-note">วันผลิต ' + ddmm(r[0]) + (r[1] !== r[0] ? '–' + ddmm(r[1]) : '') + ' · เวลาจัด = ติ๊กครั้งแรก → ครั้งสุดท้ายของแต่ละใบเบิก · กะตามระบบ Barcode record (08:00–20:00 / 20:00–08:00)' +
+    ' · ทีมของเครื่องนี้: <button class="linkbtn" id="dashCrew">' + (crew ? 'Shift ' + crew : 'ยังไม่เลือก') + '</button></div>';
+  if (DASH.err && !rows) h += '<div class="msg err">โหลดไม่ได้: ' + esc(DASH.err) + '</div>';
+  else if (!rows) h += '<div class="msg idle">⏳ กำลังโหลด…</div>';
+  else if (!rows.length) h += '<div class="msg idle">ยังไม่มีการจัดพาร์ทในช่วงนี้ — เริ่มนับเมื่อติ๊ก "เบิกแล้ว" ในหน้าเบิก</div>';
+  else {
+    var A = dashAgg(rows), T = A.tot;
+    h += '<div class="stats dash-tiles">' +
+      '<div class="stat"><b>' + T.n + '</b><span>ออร์เดอร์</span></div>' +
+      '<div class="stat"><b>' + fmtDur(T.sec) + '</b><span>เวลาจัดรวม</span></div>' +
+      '<div class="stat"><b>' + (T.timed ? fmtDur(T.sec / T.timed) : '-') + '</b><span>เฉลี่ย / ออร์เดอร์</span></div>' +
+      '<div class="stat"><b>' + (T.items && T.sec ? Math.round(T.sec / T.items) + ' วิ' : '-') + '</b><span>เฉลี่ย / รายการ</span></div></div>';
+    h += '<div class="set-card"><h4>รายกะ</h4><table class="dash-t"><tr><th>วันผลิต</th><th>กะ</th><th>ออร์เดอร์</th><th>เวลารวม</th><th>เฉลี่ย</th></tr>' +
+      A.shifts.map(function (g) { return '<tr><td>' + ddmm(g.date) + '</td><td>' + winLbl(g.win) + (g.crew ? '<br><small>Shift ' + esc(g.crew) + '</small>' : '') + '</td><td>' + g.n + '</td><td>' + fmtDur(g.sec) + '</td><td>' + (g.timed ? fmtDur(g.sec / g.timed) : '-') + '</td></tr>'; }).join('') + '</table></div>';
+    h += '<div class="set-card"><h4>รายออร์เดอร์ (' + rows.length + ')</h4>' + rows.map(function (o) {
+      var done = o.total && o.n >= o.total;
+      return '<div class="dash-o"><div class="dash-oh"><b>' + esc(o.job || o.model || o.id) + '</b><span class="dash-dur">' + (o.n >= 2 ? fmtDur(o.sec) : '-') + '</span></div>' +
+        '<div class="small">' + esc(o.model) + (o.orderQty ? ' × ' + esc(o.orderQty) : '') + ' · ' + ddmm(o.date) + ' ' + winLbl(o.win) + (o.crew ? ' · Shift ' + esc(o.crew) : '') + '</div>' +
+        '<div class="small muted">' + esc(String(o.first).slice(11, 16)) + ' → ' + esc(String(o.last).slice(11, 16)) + ' · เบิก ' + o.n + (o.total ? '/' + o.total : '') + ' รายการ ' + (done ? '✅ ครบ' : o.total ? '⏳ ยังไม่ครบ' : '') +
+        ' · 👤 ' + esc(Object.keys(o.by || {}).join(', ')) + '</div></div>';
+    }).join('') + '</div>';
+    h += '<div class="set-card"><h4>รายคน</h4><table class="dash-t"><tr><th>ชื่อ</th><th>รายการที่เบิก</th><th>ออร์เดอร์</th></tr>' +
+      A.people.map(function (q) { return '<tr><td>' + esc(q.name) + '</td><td>' + q.items + '</td><td>' + q.orders + '</td></tr>'; }).join('') + '</table></div>';
+    h += '<div class="actions"><button class="btn primary" id="dashXlsx">⬇️ Export Excel</button></div>';
+  }
+  $('main').innerHTML = h;
+  $('dashRe').onclick = function () { DASH.rows = null; loadDash(true); renderDash(); };
+  Array.prototype.forEach.call(document.querySelectorAll('[data-dr]'), function (b) { b.onclick = function () { S.dr = b.getAttribute('data-dr'); renderDash(); }; });
+  $('dashDay').onchange = function () { S.dr = this.value || 'today'; renderDash(); };
+  $('dashCrew').onclick = function () {
+    openModal('<h3>ทีมของเครื่องนี้</h3><div class="small muted">ใช้ค่าเดียวกับแอป Barcode record (เปลี่ยนที่นี่ = เปลี่ยนที่นั่นด้วย ถ้าใช้เครื่องเดียวกัน) · ติดไปกับรายการที่เบิกจากเครื่องนี้</div>' +
+      '<div class="seg" style="margin-top:10px"><button data-crew="A" class="' + (crew === 'A' ? 'active' : '') + '">Shift A</button><button data-crew="B" class="' + (crew === 'B' ? 'active' : '') + '">Shift B</button></div>' +
+      '<div class="actions"><button class="btn" id="crewNo">ปิด</button></div>');
+    $('crewNo').onclick = closeModal;
+    Array.prototype.forEach.call(document.querySelectorAll('[data-crew]'), function (b) { b.onclick = function () { store('current_shift', b.getAttribute('data-crew')); closeModal(); renderDash(); }; });
+  };
+  if ($('dashXlsx')) $('dashXlsx').onclick = function () {
+    var A = dashAgg(rows);
+    var s1 = [['วันผลิต', 'กะ', 'ทีม', 'Job', 'รุ่น', 'จำนวนผลิต', 'เบิก (รายการ)', 'ทั้งหมด (รายการ)', 'เริ่ม (ติ๊กแรก)', 'จบ (ติ๊กสุดท้าย)', 'เวลาจัด (นาที)', 'คนจัด']];
+    rows.forEach(function (o) { s1.push([o.date, o.win === 'night' ? 'กะดึก' : 'กะเช้า', o.crew ? 'Shift ' + o.crew : '', o.job, o.model, o.orderQty ? +o.orderQty : '', o.n, o.total || '', String(o.first).replace('T', ' '), String(o.last).replace('T', ' '), o.n >= 2 ? Math.round(o.sec / 6) / 10 : '', Object.keys(o.by || {}).join(', ')]); });
+    var s2 = [['วันผลิต', 'กะ', 'ทีม', 'ออร์เดอร์', 'รายการ', 'เวลารวม (นาที)', 'เฉลี่ย/ออร์เดอร์ (นาที)']];
+    A.shifts.forEach(function (g) { s2.push([g.date, g.win === 'night' ? 'กะดึก' : 'กะเช้า', g.crew ? 'Shift ' + g.crew : '', g.n, g.items, Math.round(g.sec / 6) / 10, g.timed ? Math.round(g.sec / g.timed / 6) / 10 : '']); });
+    var s3 = [['ชื่อ', 'รายการที่เบิก', 'ออร์เดอร์']]; A.people.forEach(function (q) { s3.push([q.name, q.items, q.orders]); });
+    downloadBlob('H9-pick-time-' + r[0] + (r[1] !== r[0] ? '_' + r[1] : '') + '.xlsx', xlsxBlob([
+      { name: 'รายออร์เดอร์', rows: s1, widths: [11, 8, 8, 20, 18, 10, 10, 10, 17, 17, 12, 20] },
+      { name: 'รายกะ', rows: s2, widths: [11, 8, 8, 10, 8, 14, 18] }, { name: 'รายคน', rows: s3, widths: [16, 14, 10] }]));
+  };
 }
 function setTab(t) {
   S.tab = t; render(); window.scrollTo(0, 0);
@@ -2446,7 +2558,8 @@ function toggleDone(k) {
     PK.done[k] = { at: Date.now(), by: userName(), mine: 1 };
     var plan = pickPlan(PK.model, Math.max(1, +PK.qty || 1)), a = plan && plan.pick.concat(plan.wait).filter(function (x) { return x.key === k; })[0];
     var p0 = a && ((a.locs && a.locs[0]) || a.parts[0]);
-    pkQueue({ t: 'pick', id: id, key: k, item: { key: k, code: p0 ? p0.code : '', qty: a ? fmtQ(a.need) : '', unit: a ? a.unit : '', model: PK.model, job: PK.job ? PK.job.no : '' } });
+    pkQueue({ t: 'pick', id: id, key: k, item: { key: k, code: p0 ? p0.code : '', qty: a ? fmtQ(a.need) : '', unit: a ? a.unit : '', model: PK.model, job: PK.job ? PK.job.no : '',
+      crew: curCrew(), total: plan ? plan.pick.length + plan.wait.length : '', orderQty: Math.max(1, +PK.qty || 1) } });
   }
   savePick();
 }
