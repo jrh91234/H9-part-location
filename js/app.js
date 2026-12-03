@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261203-0409'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261203-0412'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -1511,8 +1511,9 @@ function waitCardHtml() {
   var all = PARTS.filter(function (p) { return !p.loc; }), q = String(S.waitQ || '').toUpperCase().trim();
   var list = all.filter(function (p) { return !q || (p.code + ' ' + p.name + ' ' + (p.spec || '') + ' ' + (p.grp || '')).toUpperCase().indexOf(q) >= 0; })
     .sort(function (a, b) { return String(a.grp).localeCompare(String(b.grp)) || String(a.code).localeCompare(String(b.code)); });
-  return '<details class="set-card" id="waitCard"' + (S.waitOpen ? ' open' : '') + '><summary><b>⏳ Part รอจัดพื้นที่ (' + all.length + ')</b> <span class="small muted">— ยังไม่มีช่องเก็บ แตะเพื่อดู</span></summary>' +
-    (all.length ? '<input id="waitQ" class="ed-note" type="text" autocomplete="off" autocapitalize="characters" placeholder="ค้นรหัส / ชื่อ / Spec / กลุ่ม" value="' + esc(S.waitQ || '') + '">' +
+  // ใช้ปุ่มกาง/พับเอง (ไม่ใช้ <details>) — iPhone บางรุ่นกดหัวข้อ <details> แล้วไม่กาง / หน้ารีเฟรชแล้วพับกลับ
+  return '<div class="set-card" id="waitCard"><button type="button" class="wait-hd" id="waitTog"><span>' + (S.waitOpen ? '▼' : '▶') + '</span> <b>⏳ Part รอจัดพื้นที่ (' + all.length + ')</b> <span class="small muted">— ' + (S.waitOpen ? 'แตะเพื่อพับ' : 'ยังไม่มีช่องเก็บ แตะเพื่อดู') + '</span></button>' +
+    (!S.waitOpen ? '' : all.length ? '<input id="waitQ" class="ed-note" type="text" autocomplete="off" autocapitalize="characters" placeholder="ค้นรหัส / ชื่อ / Spec / กลุ่ม" value="' + esc(S.waitQ || '') + '">' +
       '<div class="small muted" style="margin:4px 0">' + (q ? 'พบ ' + list.length + ' จาก ' + all.length + ' รายการ' : 'เรียงตามกลุ่ม Part') + '</div>' +
       list.map(function (p) {
         return '<div class="chg-row"><div class="m"><div><b>' + esc(p.code) + '</b> · ' + esc(p.name) + '</div>' +
@@ -1521,7 +1522,7 @@ function waitCardHtml() {
           '<div class="np-act"><button class="btn sm" data-waitset="' + p.i + '">📍 เลือกช่อง</button></div></div>';
       }).join('') + (q && !list.length ? '<div class="small muted">ไม่พบ</div>' : '') +
       '<div class="actions"><button class="btn" id="waitCsv">⬇️ Export รายการรอจัดพื้นที่</button></div>'
-      : '<div class="small muted">ไม่มี — ทุก Part มีช่องแล้ว</div>') + '</details>';
+      : '<div class="small muted">ไม่มี — ทุก Part มีช่องแล้ว</div>') + '</div>';
 }
 function dupCardHtml() {
   var G = dupGroups(), nErr = 0, nAll = 0;
@@ -1634,7 +1635,7 @@ function renderSettings() {
     d.ontoggle = function () { S.dupOpen = S.dupOpen || {}; S.dupOpen[d.getAttribute('data-dup')] = d.open; };
   });
   // แตะ Part ในรายการซ้ำ → เปิดช่องนั้นในตัวแก้ด้านบน (เปลี่ยน / เอาออก) · Part ที่รอจัดพื้นที่ → เลือกช่องให้
-  if ($('waitCard')) $('waitCard').ontoggle = function () { S.waitOpen = this.open; };
+  if ($('waitTog')) $('waitTog').onclick = function () { S.waitOpen = !S.waitOpen; renderSettings(); if (S.waitOpen && $('waitCard')) $('waitCard').scrollIntoView({ block: 'start', behavior: 'smooth' }); };
   if ($('waitQ')) $('waitQ').oninput = function () {
     S.waitQ = this.value; var pos = this.selectionStart; renderSettings();
     var n = $('waitQ'); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch (e) { /* ok */ } }
