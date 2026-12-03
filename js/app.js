@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261201-1323'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261203-0409'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -1506,6 +1506,23 @@ function dupGroups() {
     { id: 'name', lvl: 'info', t: 'ℹ️ ชื่อเหมือนกัน แต่คนละรหัส/Spec', d: 'อาจเป็นคนละรุ่น ตรวจด้วยตา', g: grp(function (p) { return W(p.name); }, function (a) { return distinct(a, function (p) { return W(p.spec) || p.code; }); }) }
   ];
 }
+// ⏳ Part ที่รอจัดพื้นที่ (ยังไม่มีช่อง) — แตะ 📍 เลือกช่อง → ผังเลือกช่อง → ตัวแก้ด้านบน
+function waitCardHtml() {
+  var all = PARTS.filter(function (p) { return !p.loc; }), q = String(S.waitQ || '').toUpperCase().trim();
+  var list = all.filter(function (p) { return !q || (p.code + ' ' + p.name + ' ' + (p.spec || '') + ' ' + (p.grp || '')).toUpperCase().indexOf(q) >= 0; })
+    .sort(function (a, b) { return String(a.grp).localeCompare(String(b.grp)) || String(a.code).localeCompare(String(b.code)); });
+  return '<details class="set-card" id="waitCard"' + (S.waitOpen ? ' open' : '') + '><summary><b>⏳ Part รอจัดพื้นที่ (' + all.length + ')</b> <span class="small muted">— ยังไม่มีช่องเก็บ แตะเพื่อดู</span></summary>' +
+    (all.length ? '<input id="waitQ" class="ed-note" type="text" autocomplete="off" autocapitalize="characters" placeholder="ค้นรหัส / ชื่อ / Spec / กลุ่ม" value="' + esc(S.waitQ || '') + '">' +
+      '<div class="small muted" style="margin:4px 0">' + (q ? 'พบ ' + list.length + ' จาก ' + all.length + ' รายการ' : 'เรียงตามกลุ่ม Part') + '</div>' +
+      list.map(function (p) {
+        return '<div class="chg-row"><div class="m"><div><b>' + esc(p.code) + '</b> · ' + esc(p.name) + '</div>' +
+          '<div class="small muted">' + esc(p.spec || '-') + ' · Line ' + esc(p.line) + ' · ' + esc(p.grp || '') + (p.isNew ? ' · 🆕 Part ใหม่' : '') + '</div>' +
+          (p.note ? '<div class="small" style="color:var(--amber)">' + esc(p.note) + '</div>' : '') + '</div>' +
+          '<div class="np-act"><button class="btn sm" data-waitset="' + p.i + '">📍 เลือกช่อง</button></div></div>';
+      }).join('') + (q && !list.length ? '<div class="small muted">ไม่พบ</div>' : '') +
+      '<div class="actions"><button class="btn" id="waitCsv">⬇️ Export รายการรอจัดพื้นที่</button></div>'
+      : '<div class="small muted">ไม่มี — ทุก Part มีช่องแล้ว</div>') + '</details>';
+}
 function dupCardHtml() {
   var G = dupGroups(), nErr = 0, nAll = 0;
   G.forEach(function (x) { nAll += x.g.length; if (x.lvl === 'err') nErr += x.g.length; });
@@ -1604,7 +1621,7 @@ function renderSettings() {
     edit +
     '<div class="set-card"><h4>⬇️ Export ข้อมูล Location / Part</h4><div class="small muted">ไฟล์ Excel (.xlsx) 3 ชีท: Location ทั้งหมด ' + ALL_LOCS.length + ' ช่อง (รวมช่องว่าง) · Part ทั้งหมด ' + PARTS.length + ' รายการ (รวมรอจัดพื้นที่) · สรุป — ข้อมูลปัจจุบันรวมการเปลี่ยนช่องแล้ว</div>' +
       '<div class="actions"><button class="btn primary" id="xlsxExp">⬇️ Export Excel</button></div></div>' +
-    dupCardHtml() + newList + list +
+    waitCardHtml() + dupCardHtml() + newList + list +
     (api_ ? '<div class="set-card"><h4>🕘 ประวัติการเปลี่ยน</h4><div id="logBox"><button class="btn" id="logLoad">ดูประวัติล่าสุด</button></div></div>' : '') +
     '<details class="set-card"><summary><b>ขั้นสูง</b></summary>' +
       '<label class="small muted">Apps Script URL (/exec) — ว่าง = ใช้ค่าใน js/config.js</label>' +
@@ -1617,6 +1634,19 @@ function renderSettings() {
     d.ontoggle = function () { S.dupOpen = S.dupOpen || {}; S.dupOpen[d.getAttribute('data-dup')] = d.open; };
   });
   // แตะ Part ในรายการซ้ำ → เปิดช่องนั้นในตัวแก้ด้านบน (เปลี่ยน / เอาออก) · Part ที่รอจัดพื้นที่ → เลือกช่องให้
+  if ($('waitCard')) $('waitCard').ontoggle = function () { S.waitOpen = this.open; };
+  if ($('waitQ')) $('waitQ').oninput = function () {
+    S.waitQ = this.value; var pos = this.selectionStart; renderSettings();
+    var n = $('waitQ'); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch (e) { /* ok */ } }
+  };
+  Array.prototype.forEach.call(document.querySelectorAll('[data-waitset]'), function (b) {
+    b.onclick = function () { openSlotPicker(PARTS[+b.getAttribute('data-waitset')]); };
+  });
+  if ($('waitCsv')) $('waitCsv').onclick = function () {
+    var rows = [['รหัส Part', 'ชื่อ', 'Specification', 'Line', 'กลุ่ม Part', 'หมายเหตุ']];
+    PARTS.filter(function (p) { return !p.loc; }).forEach(function (p) { rows.push([p.code, p.name, p.spec || '', 'Line ' + p.line, p.grp || '', p.note || '']); });
+    downloadCsv('H9-waiting-' + nowLocal().slice(0, 10) + '.csv', rows);
+  };
   Array.prototype.forEach.call(document.querySelectorAll('[data-dupcode]'), function (b) {
     b.onclick = function () {
       var l = b.getAttribute('data-duploc'), c = b.getAttribute('data-dupcode');
