@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261204-0004'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261204-0147'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -355,6 +355,42 @@ function dashAgg(rows) {
   return { tot: tot, shifts: Object.keys(sh).map(function (k) { return sh[k]; }).sort(function (a, b) { return (b.date + b.win).localeCompare(a.date + a.win); }),
     people: Object.keys(ppl).map(function (k) { return ppl[k]; }).sort(function (a, b) { return b.items - a.items; }) };
 }
+// แตะออร์เดอร์ใน Dashboard → ไทม์ไลน์การเบิก (รายการไหน ช่องไหน ใคร กี่โมง ห่างจากรายการก่อนกี่นาที) + รายการที่ยังไม่เบิก
+function openDashOrder(o) {
+  if (!o) return;
+  var head = '<h3>📋 ' + esc(o.job || o.model) + '</h3><div class="small">' + esc(o.model) + (o.orderQty ? ' × ' + esc(o.orderQty) : '') + ' · ' + ddmm(o.date) + ' ' + winLbl(o.win) + (o.crew ? ' · Shift ' + esc(o.crew) : '') + '</div>' +
+    '<div class="dash-tiles" style="margin-top:8px"><div class="stat"><b>' + (o.n >= 2 ? fmtDur(o.sec) : '-') + '</b><span>เวลาจัด ' + esc(String(o.first).slice(11, 16)) + ' → ' + esc(String(o.last).slice(11, 16)) + '</span></div>' +
+    '<div class="stat"><b>' + o.n + (o.total ? '/' + o.total : '') + '</b><span>รายการที่เบิก</span></div></div>';
+  openModal(head + '<div id="ddBody"><div class="msg idle">⏳ กำลังโหลดรายการ…</div></div><div class="actions"><button class="btn" id="ddOpen">🧾 เปิดใบเบิกนี้</button><button class="btn" id="ddClose">ปิด</button></div>');
+  $('ddClose').onclick = closeModal;
+  $('ddOpen').onclick = function () {
+    closeModal();
+    if (/^JOB:/.test(o.id)) { var j = allJobs().filter(function (x) { return 'JOB:' + x.no === o.id; })[0]; PK.src = 'job'; PK.job = j ? { no: j.no, model: j.model, plan: j.plan, act: j.act, app: j.app ? 1 : 0 } : { no: o.job, model: o.model, plan: +o.orderQty || 0, act: 0 }; }
+    else { PK.src = 'model'; PK.job = null; var m = o.id.match(/^M:(.*)\|(\d+)\|(\d{4}-\d{2}-\d{2})$/); if (m) PK.day = m[3]; }
+    PK.model = o.model; PK.qty = +o.orderQty || PK.qty || 1; savePick(); setTab('pick');
+  };
+  api('getPickDetail', o.id).then(function (items) {
+    if (!$('ddBody')) return;
+    var plan = WHB && WHB.models[o.model] ? pickPlan(o.model, +o.orderQty || 1) : null, all = plan ? plan.pick.concat(plan.wait) : [], byKey = {};
+    all.forEach(function (a) { byKey[a.key] = a; });
+    var prev = null, h = '<div class="set-card"><h4>✅ เบิกแล้ว ' + items.length + ' รายการ (เรียงตามเวลา)</h4>' + items.map(function (it, i) {
+      var a = byKey[it.key], p0 = a && ((a.locs && a.locs[0]) || a.parts[0]), t = srvTime(it.at), gap = prev ? Math.round((t - prev) / 1000) : 0; prev = t;
+      return '<div class="dd-it"><span class="dd-n">' + (i + 1) + '</span><div class="dd-m"><div><b>' + esc(p0 && p0.loc ? p0.loc.replace(/^H9-/, '') : 'รอจัดพื้นที่') + '</b> · ' + esc(it.code || (p0 && p0.code) || it.key) + (p0 ? ' <span class="small muted">' + esc(p0.name) + '</span>' : '') + '</div>' +
+        '<div class="small muted">× ' + esc(it.qty) + ' ' + esc(it.unit) + ' · 👤 ' + esc(it.by) + '</div></div>' +
+        '<div class="dd-t"><b>' + esc(String(it.at).slice(11, 16)) + '</b>' + (i ? '<small>+' + fmtDur(gap) + '</small>' : '<small>เริ่ม</small>') + '</div></div>';
+    }).join('') + '</div>';
+    if (plan) {
+      var got = {}; items.forEach(function (it) { got[it.key] = 1; });
+      var miss = all.filter(function (a) { return !got[a.key]; });
+      h += '<div class="set-card"><h4>' + (miss.length ? '⏳ ยังไม่เบิก ' + miss.length + ' รายการ' : '🎉 เบิกครบทุกรายการ') + '</h4>' + miss.map(function (a) {
+        var p0 = (a.locs && a.locs[0]) || a.parts[0];
+        return '<div class="dd-it"><span class="dd-n miss">·</span><div class="dd-m"><div><b>' + esc(p0.loc ? p0.loc.replace(/^H9-/, '') : 'รอจัดพื้นที่') + '</b> · ' + esc(p0.code) + ' <span class="small muted">' + esc(p0.name) + '</span></div>' +
+          '<div class="small muted">× ' + esc(fmtQ(a.need)) + ' ' + esc(a.unit || '') + '</div></div></div>';
+      }).join('') + '</div>';
+    }
+    $('ddBody').innerHTML = h;
+  }, function (e) { if ($('ddBody')) $('ddBody').innerHTML = '<div class="msg err">โหลดรายการไม่ได้: ' + esc(e.network ? 'เชื่อมต่อไม่สำเร็จ ลองใหม่' : e.message) + '</div>'; });
+}
 function renderDash() {
   var r = dashRange(), key = r.join('|'), f = S.dr || 'today', rows = DASH.key === key ? DASH.rows : null;
   if (!rows && !DASH.loading) setTimeout(function () { loadDash(); }, 0);
@@ -379,10 +415,10 @@ function renderDash() {
       A.shifts.map(function (g) { return '<tr><td>' + ddmm(g.date) + '</td><td>' + winLbl(g.win) + (g.crew ? '<br><small>Shift ' + esc(g.crew) + '</small>' : '') + '</td><td>' + g.n + '</td><td>' + fmtDur(g.sec) + '</td><td>' + (g.timed ? fmtDur(g.sec / g.timed) : '-') + '</td></tr>'; }).join('') + '</table></div>';
     h += '<div class="set-card"><h4>รายออร์เดอร์ (' + rows.length + ')</h4>' + rows.map(function (o) {
       var done = o.total && o.n >= o.total;
-      return '<div class="dash-o"><div class="dash-oh"><b>' + esc(o.job || o.model || o.id) + '</b><span class="dash-dur">' + (o.n >= 2 ? fmtDur(o.sec) : '-') + '</span></div>' +
+      return '<div class="dash-o" data-dashid="' + esc(o.id) + '"><div class="dash-oh"><b>' + esc(o.job || o.model || o.id) + '</b><span class="dash-dur">' + (o.n >= 2 ? fmtDur(o.sec) : '-') + '</span></div>' +
         '<div class="small">' + esc(o.model) + (o.orderQty ? ' × ' + esc(o.orderQty) : '') + ' · ' + ddmm(o.date) + ' ' + winLbl(o.win) + (o.crew ? ' · Shift ' + esc(o.crew) : '') + '</div>' +
         '<div class="small muted">' + esc(String(o.first).slice(11, 16)) + ' → ' + esc(String(o.last).slice(11, 16)) + ' · เบิก ' + o.n + (o.total ? '/' + o.total : '') + ' รายการ ' + (done ? '✅ ครบ' : o.total ? '⏳ ยังไม่ครบ' : '') +
-        ' · 👤 ' + esc(Object.keys(o.by || {}).join(', ')) + '</div></div>';
+        ' · 👤 ' + esc(Object.keys(o.by || {}).join(', ')) + '</div><div class="dash-more">ดูรายละเอียด ›</div></div>';
     }).join('') + '</div>';
     h += '<div class="set-card"><h4>รายคน</h4><table class="dash-t"><tr><th>ชื่อ</th><th>รายการที่เบิก</th><th>ออร์เดอร์</th></tr>' +
       A.people.map(function (q) { return '<tr><td>' + esc(q.name) + '</td><td>' + q.items + '</td><td>' + q.orders + '</td></tr>'; }).join('') + '</table></div>';
@@ -390,6 +426,9 @@ function renderDash() {
   }
   $('main').innerHTML = h;
   $('dashRe').onclick = function () { DASH.rows = null; DASH.errKey = ''; loadDash(true); renderDash(); };
+  Array.prototype.forEach.call(document.querySelectorAll('[data-dashid]'), function (el) {
+    el.onclick = function () { var id = el.getAttribute('data-dashid'); openDashOrder((rows || []).filter(function (o) { return o.id === id; })[0]); };
+  });
   if ($('dashRetry')) $('dashRetry').onclick = function () { DASH.errKey = ''; DASH.err = ''; loadDash(true); renderDash(); };
   Array.prototype.forEach.call(document.querySelectorAll('[data-dr]'), function (b) { b.onclick = function () { S.dr = b.getAttribute('data-dr'); renderDash(); }; });
   $('dashDay').onchange = function () { S.dr = this.value || 'today'; renderDash(); };

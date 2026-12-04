@@ -27,7 +27,7 @@ const API_ACTIONS = { ping: ping, checkPin: checkPin, getAssignments: getAssignm
   revertAssignment: revertAssignment, getLog: getLog,
   reportNewPart: reportNewPart, getNewParts: getNewParts, deleteNewPart: deleteNewPart,
   getPicks: getPicks, pickItem: pickItem, unpickItem: unpickItem, resetPicks: resetPicks,
-  getPickStats: getPickStats, getPickJobs: getPickJobs, createPickJob: createPickJob, closePickJob: closePickJob };
+  getPickStats: getPickStats, getPickDetail: getPickDetail, getPickJobs: getPickJobs, createPickJob: createPickJob, closePickJob: closePickJob };
 
 function doPost(e) {
   let out;
@@ -436,4 +436,14 @@ function getPickStats(from, to) {
       sec: Math.round((l - f) / 1000), date: sf.date, win: sf.win, crew: Object.keys(s.crew).join('/'), by: s.by };
   }).filter(function (s) { return s.date >= from && s.date <= to; })
     .sort(function (a, b) { return a.first < b.first ? 1 : -1; });
+}
+
+/** รายการที่เบิกแล้วของใบเบิกเดียว (เรียงตามเวลา) — ใช้ในหน้า Dashboard แตะดูรายละเอียด */
+function getPickDetail(pickId) {
+  pickId = cleanId_(pickId);
+  const sh = pickSheet_(), n = sh.getLastRow() - 1;
+  if (n <= 0 || !pickId) return [];
+  return sh.getRange(2, 1, n, PICK_HEADERS.length).getValues().filter(function (r) { return String(r[0]) === pickId && String(r[5]) === 'picked'; })
+    .map(function (r) { return { key: String(r[1]), code: String(r[2]), qty: String(r[3]), unit: String(r[4]), by: String(r[6]), at: ts_(r[7]), crew: String(r[10] || '') }; })
+    .sort(function (a, b) { return a.at < b.at ? -1 : 1; });
 }
