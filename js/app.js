@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261204-0147'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261204-0332'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -2464,34 +2464,64 @@ function bomLevel(v) {
 function whVersion() {
   return fetch(WH_API + '?action=checkVersion&t=' + Date.now()).then(function (r) { return r.json(); }).then(function (j) { return j && j.lastUpdated || 0; });
 }
+// BOM: โหลดสำเนาในแอป (js/whbom.json สร้างด้วย tools/fetch-whbom.py) → เร็ว ~1 วินาที
+// แล้วเช็คเวอร์ชันกับ WHSYS: ถ้าชีทถูกแก้หลังสำเนา → โหลดสดจาก WHSYS เบื้องหลัง (ช้า ~1 นาที) ระหว่างนั้นใช้สำเนาไปก่อน
+var whLive = null;
+function setWhb(d, src) {
+  if (!d || !d.models) return false;
+  if (WHB && WHB.ver && d.ver && d.ver < WHB.ver) return false;
+  WHB = { at: d.at || Date.now(), ver: d.ver || 0, models: d.models, src: src };
+  return true;
+}
+function loadSnap() {
+  return fetch('js/whbom.json?v=' + APP_VERSION, { cache: 'no-cache' }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    .then(function (d) { if (setWhb(d, 'snap')) { try { localStorage.removeItem('h9pl_whbom'); } catch (e) { /* ok */ } } return WHB; });
+}
+function loadWhLive() {
+  if (whLive) return whLive;
+  var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null, tm = ctrl && setTimeout(function () { ctrl.abort(); }, 150000);
+  whLive = Promise.all([whVersion().catch(function () { return 0; }), fetch(WH_API + '?action=getBOM&t=' + Date.now(), { signal: ctrl ? ctrl.signal : undefined }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })])
+    .then(function (res) {
+      var j = res[1], models = {};
+      Object.keys(j.data || {}).forEach(function (name) {
+        var rows = j.data[name] || [], h = (rows[0] || []).map(function (x) { return String(x).toLowerCase(); });
+        if (!/level/.test(h[0] || '')) return;
+        var out = [];
+        for (var i = 1; i < rows.length; i++) {
+          var r = rows[i], lv = bomLevel(r[0]), comp = String(r[2] == null ? '' : r[2]).trim();
+          if (!comp || isNaN(lv) || wkey(comp) === wkey(name)) continue;
+          out.push([lv, comp, String(r[3] == null ? '' : r[3]).trim(), parseFloat(r[4]) || 0, String(r[5] == null ? '' : r[5]).trim()]);
+        }
+        if (out.length) models[name] = out;
+      });
+      setWhb({ at: Date.now(), ver: res[0], models: models }, 'live'); jset('h9pl_whbom', WHB); whErr = '';
+      return WHB;
+    }).catch(function (e) { whErr = e && e.name === 'AbortError' ? 'WHSYS ตอบช้าเกินไป' : String(e && e.message || e); throw e; })
+    .then(function (v) { if (tm) clearTimeout(tm); whLive = null; return v; }, function (e) { if (tm) clearTimeout(tm); whLive = null; throw e; });
+  return whLive;
+}
 function loadWh(force) {
   if (whLoading) return whLoading;
-  if (!force && WHB && WHB.ver) {
-    whLoading = whVersion().then(function (v) {
-      whLoading = null;
-      return v && v !== WHB.ver ? loadWh(true) : (WHB.checked = Date.now(), WHB);
-    }, function () { whLoading = null; return WHB; });          // ออฟไลน์ → ใช้ของเดิมในเครื่อง
+  if (force) {   // ปุ่ม 🔄: โหลดสดจาก WHSYS (ระหว่างนั้นใช้ของเดิม)
+    whLoading = (WHB ? Promise.resolve() : loadSnap().catch(function () {})).then(function () { if (S.tab === 'pick') renderPick(); return loadWhLive(); })
+      .then(function (v) { whLoading = null; return v; }, function (e) { whLoading = null; throw e; });
     return whLoading;
   }
-  var verP = whVersion().catch(function () { return 0; });
-  whLoading = fetch(WH_API + '?action=getBOM&t=' + Date.now()).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(function (j) {
-    var models = {};
-    Object.keys(j.data || {}).forEach(function (name) {
-      var rows = j.data[name] || [], h = (rows[0] || []).map(function (x) { return String(x).toLowerCase(); });
-      if (!/level/.test(h[0] || '')) return;                            // ข้ามชีทสารบัญ / ชีทที่ไม่ใช่ BOM
-      var out = [];
-      for (var i = 1; i < rows.length; i++) {
-        var r = rows[i], lv = bomLevel(r[0]), comp = String(r[2] == null ? '' : r[2]).trim();
-        if (!comp || isNaN(lv) || wkey(comp) === wkey(name)) continue;
-        out.push([lv, comp, String(r[3] == null ? '' : r[3]).trim(), parseFloat(r[4]) || 0, String(r[5] == null ? '' : r[5]).trim()]);
-      }
-      if (out.length) models[name] = out;
-    });
-    return verP.then(function (ver) {
-      WHB = { at: Date.now(), ver: ver, models: models }; jset('h9pl_whbom', WHB); whErr = '';
-      return WHB;
-    });
-  }).catch(function (e) { whErr = String(e && e.message || e); throw e; }).then(function (v) { whLoading = null; return v; }, function (e) { whLoading = null; throw e; });
+  whLoading = (WHB && WHB.src === 'snap' ? Promise.resolve(WHB) : loadSnap().catch(function () { return WHB; })).then(function () {
+    whLoading = null;
+    if (!WHB) return loadWhLive();                           // ไม่มีสำเนา (เช่น ออฟไลน์ครั้งแรก) → โหลดสด
+    if (!loadWh.checked || Date.now() - loadWh.checked > 60000) {
+      loadWh.checked = Date.now();
+      whVersion().then(function (v) {                         // ชีทถูกแก้หลังสำเนา → โหลดสดเบื้องหลัง
+        if (v && WHB && v > (WHB.ver || 0)) {
+          if (S.tab === 'pick') renderPick();
+          loadWhLive().then(function () { if (S.tab === 'pick') { var y = window.scrollY; renderPick(); window.scrollTo(0, y); toast('อัปเดต BOM ล่าสุดจาก WHSYS แล้ว'); } }, function () { if (S.tab === 'pick') renderPick(); });
+          if (S.tab === 'pick') renderPick();
+        }
+      }, function () {});
+    }
+    return WHB;
+  }, function (e) { whLoading = null; throw e; });
   return whLoading;
 }
 function loadWhImg(force) {
@@ -2916,10 +2946,11 @@ function renderPick() {
       '<button class="clear' + (PK.model ? '' : ' hidden') + '" id="pkClr" aria-label="ล้าง">✕</button></div>' +
       '<div class="pk-qty"><input id="pkQty" type="number" inputmode="numeric" min="1" value="' + esc(PK.qty || 1) + '"><span>ตัว</span></div></div>' +
     '<div class="np-sug" id="pkSug"></div>' +
-    '<div class="small muted pk-src">BOM จาก WHSYS · ' + (WHB ? modelList().length + ' รุ่น · อัปเดต ' + fmtTime(WHB.at) : (whLoading ? 'กำลังโหลด…' : 'ยังไม่ได้โหลด')) +
+    '<div class="small muted pk-src">BOM จาก WHSYS · ' + (WHB ? modelList().length + ' รุ่น · อัปเดต ' + fmtTime(WHB.at) : (whLoading || whLive ? 'กำลังโหลด…' : 'ยังไม่ได้โหลด')) +
+      (whLive ? ' · ⏳ กำลังโหลดฉบับล่าสุดจาก WHSYS (อาจถึง 1 นาที)' : '') +
       (whErr ? ' · <span style="color:var(--red)">โหลดไม่ได้: ' + esc(whErr) + '</span>' : '') + ' <button class="linkbtn" id="pkReload">🔄 โหลดใหม่</button></div>';
   var body = '';
-  if (!WHB) body = '<div class="msg idle">' + (whLoading ? '⏳ กำลังโหลด BOM จาก WHSYS…' : 'ยังไม่มี BOM ในเครื่อง — ต่อเน็ตแล้วกด 🔄 โหลดใหม่') + '</div>';
+  if (!WHB) body = '<div class="msg idle">' + (whLoading || whLive ? '⏳ กำลังโหลด BOM…' : 'ยังไม่มี BOM ในเครื่อง — ต่อเน็ตแล้วกด 🔄 โหลดใหม่') + (whErr ? '<div class="small" style="color:var(--red)">' + esc(whErr) + '</div>' : '') + '</div>';
   else if (!M) body = '<div class="msg idle">เลือกรุ่นที่จะผลิต แล้วใส่จำนวน → แอปจะบอกว่าต้องไปหยิบ Part จาก <b>ช่องไหน เท่าไหร่</b> เรียงตามทางเดิน L1 → L8</div>';
   else {
     var plan = pickPlan(M, Math.max(1, +PK.qty || 1)), n = plan.pick.length + plan.wait.length;
