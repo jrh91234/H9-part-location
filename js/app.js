@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261203-0750'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261204-0004'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -328,13 +328,19 @@ function dashRange() {
   if (f === '30d') return [back(29), t];
   return [f, f];
 }
-function loadDash(force) {
+function loadDash(force, tries) {
   var r = dashRange(), key = r.join('|');
   if (!apiUrl()) { DASH.err = 'ยังไม่ได้ต่อ Google Sheet'; return; }
-  if (DASH.loading || (!force && DASH.key === key && DASH.rows)) return;
+  if (DASH.loading || (!force && DASH.key === key && (DASH.rows || DASH.errKey === key))) return;
   DASH.loading = true; DASH.err = '';
   api('getPickStats', r[0], r[1]).then(function (rows) { DASH = { key: key, rows: rows || [], err: '', loading: false, at: Date.now() }; if (S.tab === 'dash') renderDash(); },
-    function (e) { DASH.loading = false; DASH.err = e.network ? 'ไม่มีเน็ต' : e.message; if (S.tab === 'dash') renderDash(); });
+    function (e) {
+      DASH.loading = false;
+      if (e.network && (tries || 0) < 2) { setTimeout(function () { loadDash(true, (tries || 0) + 1); }, 1500); return; }   // หลุดชั่วคราว → ลองใหม่เอง 2 ครั้ง
+      DASH.errKey = key;
+      DASH.err = e.network ? (navigator.onLine === false ? 'ไม่มีเน็ต' : 'เชื่อมต่อ Google Sheet ไม่สำเร็จ (เน็ตช้า/หลุดชั่วคราว)') : e.message;
+      if (S.tab === 'dash') renderDash();
+    });
 }
 function dashAgg(rows) {
   var sh = {}, ppl = {}, tot = { n: 0, sec: 0, items: 0, timed: 0 };
@@ -359,7 +365,7 @@ function renderDash() {
     '<input type="date" id="dashDay" class="np-day' + (/^\d{4}-/.test(f) ? ' active' : '') + '" value="' + (/^\d{4}-/.test(f) ? f : '') + '" max="' + nowLocal().slice(0, 10) + '"></div>' +
     '<div class="small muted dash-note">วันผลิต ' + ddmm(r[0]) + (r[1] !== r[0] ? '–' + ddmm(r[1]) : '') + ' · เวลาจัด = ติ๊กครั้งแรก → ครั้งสุดท้ายของแต่ละใบเบิก · กะตามระบบ Barcode record (08:00–20:00 / 20:00–08:00)' +
     ' · ทีมของเครื่องนี้: <button class="linkbtn" id="dashCrew">' + (crew ? 'Shift ' + crew : 'ยังไม่เลือก') + '</button></div>';
-  if (DASH.err && !rows) h += '<div class="msg err">โหลดไม่ได้: ' + esc(DASH.err) + '</div>';
+  if (DASH.err && !rows) h += '<div class="msg err">โหลดไม่ได้: ' + esc(DASH.err) + '<div class="actions"><button class="btn" id="dashRetry">🔄 ลองใหม่</button></div></div>';
   else if (!rows) h += '<div class="msg idle">⏳ กำลังโหลด…</div>';
   else if (!rows.length) h += '<div class="msg idle">ยังไม่มีการจัดพาร์ทในช่วงนี้ — เริ่มนับเมื่อติ๊ก "เบิกแล้ว" ในหน้าเบิก</div>';
   else {
@@ -383,7 +389,8 @@ function renderDash() {
     h += '<div class="actions"><button class="btn primary" id="dashXlsx">⬇️ Export Excel</button></div>';
   }
   $('main').innerHTML = h;
-  $('dashRe').onclick = function () { DASH.rows = null; loadDash(true); renderDash(); };
+  $('dashRe').onclick = function () { DASH.rows = null; DASH.errKey = ''; loadDash(true); renderDash(); };
+  if ($('dashRetry')) $('dashRetry').onclick = function () { DASH.errKey = ''; DASH.err = ''; loadDash(true); renderDash(); };
   Array.prototype.forEach.call(document.querySelectorAll('[data-dr]'), function (b) { b.onclick = function () { S.dr = b.getAttribute('data-dr'); renderDash(); }; });
   $('dashDay').onchange = function () { S.dr = this.value || 'today'; renderDash(); };
   $('dashCrew').onclick = function () {
