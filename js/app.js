@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261204-0332'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261204-0611'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -328,6 +328,7 @@ function dashRange() {
   if (f === '30d') return [back(29), t];
   return [f, f];
 }
+setInterval(function () { if (S.tab === 'dash' && !document.hidden && $('modal').classList.contains('hidden')) loadDash(true); }, 60000);
 function loadDash(force, tries) {
   var r = dashRange(), key = r.join('|');
   if (!apiUrl()) { DASH.err = 'ยังไม่ได้ต่อ Google Sheet'; return; }
@@ -356,11 +357,14 @@ function dashAgg(rows) {
     people: Object.keys(ppl).map(function (k) { return ppl[k]; }).sort(function (a, b) { return b.items - a.items; }) };
 }
 // แตะออร์เดอร์ใน Dashboard → ไทม์ไลน์การเบิก (รายการไหน ช่องไหน ใคร กี่โมง ห่างจากรายการก่อนกี่นาที) + รายการที่ยังไม่เบิก
+function ddTiles(o) {
+  return '<div class="stat"><b>' + (o.n >= 2 ? fmtDur(o.sec) : '-') + '</b><span>เวลาจัด ' + esc(String(o.first).slice(11, 16)) + ' → ' + esc(String(o.last).slice(11, 16)) + '</span></div>' +
+    '<div class="stat"><b>' + o.n + (o.total ? '/' + o.total : '') + '</b><span>รายการที่เบิก</span></div>';
+}
 function openDashOrder(o) {
   if (!o) return;
   var head = '<h3>📋 ' + esc(o.job || o.model) + '</h3><div class="small">' + esc(o.model) + (o.orderQty ? ' × ' + esc(o.orderQty) : '') + ' · ' + ddmm(o.date) + ' ' + winLbl(o.win) + (o.crew ? ' · Shift ' + esc(o.crew) : '') + '</div>' +
-    '<div class="dash-tiles" style="margin-top:8px"><div class="stat"><b>' + (o.n >= 2 ? fmtDur(o.sec) : '-') + '</b><span>เวลาจัด ' + esc(String(o.first).slice(11, 16)) + ' → ' + esc(String(o.last).slice(11, 16)) + '</span></div>' +
-    '<div class="stat"><b>' + o.n + (o.total ? '/' + o.total : '') + '</b><span>รายการที่เบิก</span></div></div>';
+    '<div class="dash-tiles" id="ddTiles" style="margin-top:8px">' + ddTiles(o) + '</div>';
   openModal(head + '<div id="ddBody"><div class="msg idle">⏳ กำลังโหลดรายการ…</div></div><div class="actions"><button class="btn" id="ddOpen">🧾 เปิดใบเบิกนี้</button><button class="btn" id="ddClose">ปิด</button></div>');
   $('ddClose').onclick = closeModal;
   $('ddOpen').onclick = function () {
@@ -371,6 +375,12 @@ function openDashOrder(o) {
   };
   api('getPickDetail', o.id).then(function (items) {
     if (!$('ddBody')) return;
+    // ตัวเลขหัวหน้าต่างคิดใหม่จากรายการล่าสุด (สรุปใน Dashboard อาจโหลดไว้ก่อนหน้านี้)
+    if (items.length) {
+      o.n = items.length; o.first = items[0].at; o.last = items[items.length - 1].at;
+      o.sec = Math.round((srvTime(o.last) - srvTime(o.first)) / 1000);
+      if ($('ddTiles')) $('ddTiles').innerHTML = ddTiles(o);
+    }
     var plan = WHB && WHB.models[o.model] ? pickPlan(o.model, +o.orderQty || 1) : null, all = plan ? plan.pick.concat(plan.wait) : [], byKey = {};
     all.forEach(function (a) { byKey[a.key] = a; });
     var prev = null, h = '<div class="set-card"><h4>✅ เบิกแล้ว ' + items.length + ' รายการ (เรียงตามเวลา)</h4>' + items.map(function (it, i) {
@@ -394,12 +404,13 @@ function openDashOrder(o) {
 function renderDash() {
   var r = dashRange(), key = r.join('|'), f = S.dr || 'today', rows = DASH.key === key ? DASH.rows : null;
   if (!rows && !DASH.loading) setTimeout(function () { loadDash(); }, 0);
+  else if (rows && !DASH.loading && Date.now() - (DASH.at || 0) > 60000) setTimeout(function () { loadDash(true); }, 0);   // ข้อมูลเก่า → โหลดใหม่เบื้องหลัง
   var crew = curCrew();
   var h = '<div class="set-head"><b>📈 Dashboard เวลาจัดพาร์ท</b><button class="btn sm" id="dashRe">🔄</button></div>' +
     '<div class="filters np-date">' + [['today', 'วันนี้'], ['yday', 'เมื่อวาน'], ['7d', '7 วัน'], ['30d', '30 วัน']].map(function (c) {
       return '<button class="fchip' + (f === c[0] ? ' active' : '') + '" data-dr="' + c[0] + '">' + c[1] + '</button>'; }).join('') +
     '<input type="date" id="dashDay" class="np-day' + (/^\d{4}-/.test(f) ? ' active' : '') + '" value="' + (/^\d{4}-/.test(f) ? f : '') + '" max="' + nowLocal().slice(0, 10) + '"></div>' +
-    '<div class="small muted dash-note">วันผลิต ' + ddmm(r[0]) + (r[1] !== r[0] ? '–' + ddmm(r[1]) : '') + ' · เวลาจัด = ติ๊กครั้งแรก → ครั้งสุดท้ายของแต่ละใบเบิก · กะตามระบบ Barcode record (08:00–20:00 / 20:00–08:00)' +
+    '<div class="small muted dash-note">' + (DASH.at && rows ? 'อัปเดต ' + fmtTime(DASH.at).slice(-5) + (DASH.loading ? ' (กำลังโหลดใหม่…)' : '') + ' · ' : '') + 'วันผลิต ' + ddmm(r[0]) + (r[1] !== r[0] ? '–' + ddmm(r[1]) : '') + ' · เวลาจัด = ติ๊กครั้งแรก → ครั้งสุดท้ายของแต่ละใบเบิก · กะตามระบบ Barcode record (08:00–20:00 / 20:00–08:00)' +
     ' · ทีมของเครื่องนี้: <button class="linkbtn" id="dashCrew">' + (crew ? 'Shift ' + crew : 'ยังไม่เลือก') + '</button></div>';
   if (DASH.err && !rows) h += '<div class="msg err">โหลดไม่ได้: ' + esc(DASH.err) + '<div class="actions"><button class="btn" id="dashRetry">🔄 ลองใหม่</button></div></div>';
   else if (!rows) h += '<div class="msg idle">⏳ กำลังโหลด…</div>';
