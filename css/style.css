@@ -467,3 +467,6 @@ a.btn { text-decoration: none; color: inherit; display: block; }
 .dd-m { flex: 1; min-width: 0; font-size: 14px; }
 .dd-t { flex: none; text-align: right; font-size: 13px; line-height: 1.2; }
 .dd-t small { display: block; color: var(--muted); font-size: 11px; }
+.d-imgs { display: flex; gap: 8px; overflow-x: auto; margin: 10px 0; align-items: flex-start; justify-content: center; flex-wrap: wrap; }
+.d-imgs .d-img { margin: 0; }
+.d-imgs .d-img.sm .d-img-i { max-height: 120px; }

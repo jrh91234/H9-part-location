@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261204-0611'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261204-1231'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -466,6 +466,7 @@ function setTab(t) {
   S.tab = t; render(); window.scrollTo(0, 0);
   if (t === 'pick' && PK.src === 'job') loadAppJobs().then(function () { if (S.tab === 'pick' && !PK.job) renderPick(); }, function () {});
   if (t === 'pick' && PK.src === 'job') loadJobs().then(function () { if (S.tab === 'pick') renderPick(); }, function () {});
+  if (t === 'search') loadWhImg().then(function (w) { if (w && w.changed && S.tab === 'search') { w.changed = false; renderResults(); } }, function () {});
   if (t === 'pick') { loadWh().then(function () { if (S.tab === 'pick') renderPick(); }, function () { if (S.tab === 'pick') renderPick(); }); loadWhImg().catch(function () {}); }
 }
 
@@ -616,8 +617,7 @@ function showDetail(p) {
   var hero = p.loc
     ? '<div class="loc-hero ' + lnCls(p) + '"><div class="lbl">Location</div><div class="big">' + esc(p.loc) + '</div><div class="sub">ชั้น L' + p.lv + ' · ช่องที่ ' + p.col + '</div></div>' + rackHtml(p.loc)
     : '<div class="loc-hero none"><div class="lbl">Location</div><div class="big" style="font-size:30px">รอจัดพื้นที่</div><div class="sub">ยังไม่มีช่องจัดเก็บ</div></div>';
-  var fid = partImgId(p);
-  openModal(hero + (fid ? '<a class="d-img" href="https://drive.google.com/file/d/' + esc(fid) + '/view" target="_blank" rel="noopener">' + imgTag(fid, 600, 'd-img-i') + '</a>' : '') +
+  openModal(hero + '<div id="dImgs">' + detailImgsHtml(p) + '</div>' +
     '<div class="kv">' +
       '<div class="k">Child Code</div><div class="v">' + esc(p.code) + '<button class="copy" data-copy="' + esc(p.code) + '">คัดลอก</button></div>' +
       '<div class="k">Specification</div><div class="v">' + esc(p.spec || '-') + (p.spec ? '<button class="copy" data-copy="' + esc(p.spec) + '">คัดลอก</button>' : '') + '</div>' +
@@ -639,6 +639,7 @@ function showDetail(p) {
   });
   $('dClose').onclick = closeModal;
   $('dEdit').onclick = function () { closeModal(); openSlotPicker(p); };
+  loadWhImg().then(function () { var h = detailImgsHtml(p); if ($('dImgs') && $('dImgs').innerHTML !== h) $('dImgs').innerHTML = h; }, function () {});
   if ($('dEdit2')) $('dEdit2').onclick = function () { closeModal(); openSettings({ loc: p.loc, code: '' }); };
   $('dQr').onclick = function () {
     var key = p.loc || p.code;
@@ -2535,16 +2536,34 @@ function loadWh(force) {
   }, function (e) { whLoading = null; throw e; });
   return whLoading;
 }
+// รูป: เช็คเวอร์ชันชีท WHSYS (checkVersion เร็ว) อย่างมากนาทีละครั้ง → ชีทถูกแก้ (เพิ่ม/ลบรูป) ค่อยโหลดรายการรูปใหม่
+var whImgLoading = null;
 function loadWhImg(force) {
-  if (!force && WHIMG && Date.now() - WHIMG.at < 6 * 3600 * 1000) return Promise.resolve(WHIMG);
-  return fetch(WH_API + '?action=getImages&t=' + Date.now()).then(function (r) { return r.json(); }).then(function (j) {
+  if (whImgLoading) return whImgLoading;
+  if (!force && WHIMG && Date.now() - (WHIMG.checked || WHIMG.at) < 60000) return Promise.resolve(WHIMG);
+  whImgLoading = (force || !WHIMG ? Promise.resolve(-1) : whVersion().catch(function () { return 0; })).then(function (v) {
+    if (v !== -1 && WHIMG && (!v || v === WHIMG.ver)) { WHIMG.checked = Date.now(); return WHIMG; }   // ไม่เปลี่ยน / ออฟไลน์
+    return fetchWhImg(v > 0 ? v : 0);
+  }).then(function (x) { whImgLoading = null; return x; }, function (e) { whImgLoading = null; throw e; });
+  return whImgLoading;
+}
+function fetchWhImg(ver) {
+  return Promise.all([ver ? Promise.resolve(ver) : whVersion().catch(function () { return 0; }), fetch(WH_API + '?action=getImages&t=' + Date.now()).then(function (r) { return r.json(); })]).then(function (res) {
+    var j = res[1], v = res[0], old = WHIMG ? JSON.stringify(WHIMG.img) : '';
     var img = {};
     Object.keys(j.images || {}).forEach(function (k) {
       var a = (j.images[k] || []).map(function (x) { return x && x.fileId; }).filter(Boolean);
       if (a.length) img[wkey(k)] = a;
     });
-    WHIMG = { at: Date.now(), img: img }; jset('h9pl_whimg', WHIMG); return WHIMG;
+    WHIMG = { at: Date.now(), checked: Date.now(), ver: v, img: img, changed: old !== JSON.stringify(img) }; jset('h9pl_whimg', WHIMG); return WHIMG;
   });
+}
+function partImgIds(p) { if (!WHIMG || !p) return []; return WHIMG.img[wkey(p.spec)] || WHIMG.img[wkey(p.code)] || []; }
+function detailImgsHtml(p) {
+  var ids = partImgIds(p); if (!ids.length) return '';
+  return '<div class="d-imgs">' + ids.map(function (fid, i) {
+    return '<a class="d-img' + (i ? ' sm' : '') + '" href="https://drive.google.com/file/d/' + esc(fid) + '/view" target="_blank" rel="noopener">' + imgTag(fid, i ? 300 : 600, 'd-img-i') + '</a>';
+  }).join('') + '</div>';
 }
 // รูป Part จาก WHSYS (เทียบด้วย Spec ก่อน แล้วค่อยรหัส)
 function partImgId(p) {
