@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261205-0350'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261205-0354'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -585,7 +585,7 @@ function rackFramed(cellFn, opts) {
           var loc = 'H9-L' + lv + '-' + ('0' + c).slice(-2);
           if (c > (LEVELS[lv] || 0)) { cells += '<div class="rc void"></div>'; continue; }
           any = true; var r = cellFn(lv, c, loc) || {};
-          cells += '<div class="rc ' + (r.cls || '') + '"' + (r.attr || '') + '></div>';
+          cells += '<div class="rc ' + (r.cls || '') + '"' + (r.attr || '') + '>' + (r.html || '') + '</div>';
         }
         return '<div class="rk-row"' + (opts.clickable ? ' data-lv="' + lv + '"' : '') + '>' + cells + '</div>';
       }).join('');
@@ -3265,8 +3265,8 @@ function stkColorKey(info) {
 }
 function stkRackHtml(map) {
   return rackFramed(function (lv, c, loc) {
-    var k = stkColorKey(map[loc]);
-    return { cls: (k ? 'stk-' + k : '') + (STK.cur === loc ? ' on' : ''), attr: ' data-stk="' + esc(loc) + '"' };
+    var info = map[loc], k = stkColorKey(info), n = info && info.rounds ? info.rounds.length : 0;
+    return { cls: (k ? 'stk-' + k : '') + (STK.cur === loc ? ' on' : ''), attr: ' data-stk="' + esc(loc) + '"', html: n ? String(n) : '' };
   }, { cls: 'ck stk-rk', clickable: true });
 }
 

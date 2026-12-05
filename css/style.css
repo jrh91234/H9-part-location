@@ -479,6 +479,7 @@ a.btn { text-decoration: none; color: inherit; display: block; }
 .rc.stk-r3 { background: var(--red); }
 .rc.stk-r4 { background: #8a4fd6; }
 .rc.stk-ok { background: var(--green); }
+.rk.stk-rk .rc { display: flex; align-items: center; justify-content: center; font-size: clamp(7px, 1.8vw, 10px); font-weight: 800; color: #fff; line-height: 1; }
 .rk.stk-rk .rc.on { background: var(--line); box-shadow: 0 0 0 2px #fff, 0 0 0 4px #1f2937; animation: none; }
 .rk.stk-rk .rc.stk-r1.on { background: var(--blue); }
 .rk.stk-rk .rc.stk-r2.on { background: #e67e22; }
