@@ -39,7 +39,7 @@ const API_ACTIONS = { ping: ping, checkPin: checkPin, getAssignments: getAssignm
   getPicks: getPicks, pickItem: pickItem, unpickItem: unpickItem, resetPicks: resetPicks,
   getPickStats: getPickStats, getPickDetail: getPickDetail, getPickJobs: getPickJobs, createPickJob: createPickJob, closePickJob: closePickJob,
   getStockSessions: getStockSessions, createStockSession: createStockSession, closeStockSession: closeStockSession, reopenStockSession: reopenStockSession,
-  getStockCounts: getStockCounts, getStockPhoto: getStockPhoto, checkDrive: checkDrive, addStockCount: addStockCount, deleteStockCount: deleteStockCount };
+  deleteStockSession: deleteStockSession, getStockCounts: getStockCounts, getStockPhoto: getStockPhoto, checkDrive: checkDrive, addStockCount: addStockCount, deleteStockCount: deleteStockCount };
 
 function doPost(e) {
   let out;
@@ -503,7 +503,7 @@ function readStkSess_(sh) {
   }).filter(function (r) { return r.id; });
 }
 function publicStkSess_(rows) {
-  return rows.map(function (r) {
+  return rows.filter(function (r) { return r.status !== 'deleted'; }).map(function (r) {
     return { id: r.id, title: r.title, status: r.status, by: r.by, at: r.at, closedBy: r.closedBy, closedAt: r.closedAt, note: r.note };
   }).sort(function (a, b) {
     if ((a.status === 'open') !== (b.status === 'open')) return a.status === 'open' ? -1 : 1;
@@ -566,10 +566,12 @@ function closeStockSession(by, sessionId) {
   lock.waitLock(20000);
   try {
     const sh = stkSessSheet_(), at = now_();
-    readStkSess_(sh).filter(function (r) { return r.id === sessionId && r.status !== 'closed'; }).forEach(function (r) {
-      sh.getRange(r.row, 3).setValue('closed');
-      sh.getRange(r.row, 6, 1, 2).setValues([[by, at]]);
-    });
+    const session = readStkSess_(sh).find(function (r) { return r.id === sessionId; });
+    requireStockSessionNotDeleted_(session);
+    if (session && session.status !== 'closed') {
+      sh.getRange(session.row, 3).setValue('closed');
+      sh.getRange(session.row, 6, 1, 2).setValues([[by, at]]);
+    }
     logSheet_().appendRow([at, by, 'close_stock_session', '', sessionId, '', '']);
     return publicStkSess_(readStkSess_(sh));
   } finally {
@@ -584,10 +586,12 @@ function reopenStockSession(by, sessionId) {
   lock.waitLock(20000);
   try {
     const sh = stkSessSheet_(), at = now_();
-    readStkSess_(sh).filter(function (r) { return r.id === sessionId && r.status === 'closed'; }).forEach(function (r) {
-      sh.getRange(r.row, 3).setValue('open');
-      sh.getRange(r.row, 6, 1, 2).setValues([['', '']]);
-    });
+    const session = readStkSess_(sh).find(function (r) { return r.id === sessionId; });
+    requireStockSessionNotDeleted_(session);
+    if (session && session.status === 'closed') {
+      sh.getRange(session.row, 3).setValue('open');
+      sh.getRange(session.row, 6, 1, 2).setValues([['', '']]);
+    }
     logSheet_().appendRow([at, by, 'reopen_stock_session', '', '', sessionId, '']);
     return publicStkSess_(readStkSess_(sh));
   } finally {
@@ -595,10 +599,36 @@ function reopenStockSession(by, sessionId) {
   }
 }
 
+/** ซ่อนรอบที่ลบจากแอป เก็บข้อมูลเดิมและเลขรอบไว้ในชีต */
+function deleteStockSession(pin, by, sessionId) {
+  requirePin_(pin);
+  by = cleanBy_(by); sessionId = cleanId_(sessionId, 40);
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const sh = stkSessSheet_(), rows = readStkSess_(sh);
+    const session = rows.find(function (r) { return r.id === sessionId; });
+    if (!session) throw new Error('ไม่พบรอบนับสต๊อก');
+    if (session.status !== 'deleted') {
+      sh.getRange(session.row, 3).setValue('deleted');
+      session.status = 'deleted';
+      logSheet_().appendRow([now_(), by, 'delete_stock_session', '', sessionId, '', session.title]);
+    }
+    return publicStkSess_(rows);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function requireStockSessionNotDeleted_(session) {
+  if (session && session.status === 'deleted') throw new Error('รอบนับสต๊อกนี้ถูกลบแล้ว');
+}
+
 /** ผลนับสต๊อกทั้งหมดของรอบนี้ */
 function getStockCounts(sessionId) {
   sessionId = cleanId_(sessionId, 40);
   if (!sessionId) return [];
+  requireStockSessionNotDeleted_(readStkSess_(stkSessSheet_()).find(function (r) { return r.id === sessionId; }));
   return publicStkCnt_(readStkCnt_(stkCntSheet_(), sessionId));
 }
 
@@ -622,6 +652,7 @@ function addStockCount(by, sessionId, item) {
   try {
     const sess = readStkSess_(stkSessSheet_()).filter(function (s) { return s.id === sessionId; })[0];
     if (!sess) throw new Error('ไม่พบรอบนับสต๊อก ' + sessionId);
+    requireStockSessionNotDeleted_(sess);
     if (sess.status === 'closed') throw new Error('รอบนับสต๊อกนี้ปิดแล้ว (เปิดรอบใหม่ก่อนบันทึก)');
     const sh = stkCntSheet_(), rows = readStkCnt_(sh, sessionId);
     let maxR = 0;
@@ -662,6 +693,7 @@ function deleteStockCount(by, sessionId, loc, round) {
   lock.waitLock(20000);
   try {
     const sess = readStkSess_(stkSessSheet_()).filter(function (s) { return s.id === sessionId; })[0];
+    requireStockSessionNotDeleted_(sess);
     if (sess && sess.status === 'closed') throw new Error('รอบนับสต๊อกนี้ปิดแล้ว');
     const sh = stkCntSheet_(), rows = readStkCnt_(sh, sessionId);
     const targets = rows.filter(function (r) { return r.loc === loc && r.round === round; });
@@ -681,6 +713,7 @@ function deleteStockCount(by, sessionId, loc, round) {
 /** รูปที่แนบกับการนับ (ช่อง + ครั้งที่) → [{ by, at, photo(data URL) }] */
 function getStockPhoto(sessionId, loc, round) {
   sessionId = cleanId_(sessionId, 40); loc = String(loc || '').trim().toUpperCase(); round = Number(round);
+  requireStockSessionNotDeleted_(readStkSess_(stkSessSheet_()).find(function (r) { return r.id === sessionId; }));
   const sh = stkPhotoSheet_(), n = sh.getLastRow() - 1;
   if (n <= 0) return [];
   return sh.getRange(2, 1, n, STK_PHOTO_HEADERS.length).getValues()
