@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261205-0655'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261205-0732'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3324,7 +3324,15 @@ function openStkPhotos(loc, round, local) {
     }).join('') : '<div class="msg warn">ไม่พบรูป</div>';
   }, function (e) { if ($('stkPhBody')) $('stkPhBody').innerHTML = '<div class="msg err">โหลดรูปไม่ได้: ' + esc(e.network ? 'เชื่อมต่อไม่สำเร็จ' : e.message) + '</div>'; });
 }
+// กติกา: ครั้งที่ 2 ขึ้นไปต้องเป็นคนละคนกับคนที่เคยนับช่องนี้แล้ว (บล็อก ไม่มีให้ยืนยันข้าม)
+function stkMyRound(loc) {
+  var me = userName().toLowerCase(), info = stkByLoc()[loc];
+  if (!me || !info) return null;
+  return info.rounds.filter(function (r) { return String(r.by || '').trim().toLowerCase() === me; })[0] || null;
+}
 function stkSaveCount(loc, qty, calc, note, pack) {
+  var mine = stkMyRound(loc);
+  if (mine) { toast('⛔ คุณเป็นคนนับช่อง ' + shortLoc(loc) + ' ครั้งที่ ' + mine.round + ' แล้ว — ครั้งถัดไปต้องเป็นคนละคน', 4000); return; }
   if (!STK.sid) { toast('กรุณาสร้างหรือเลือกรอบนับสต๊อกก่อน', 2500); return; }
   var sess = stkCurSess();
   if (sess && sess.status === 'closed') { toast('รอบนับสต๊อกนี้ปิดแล้ว', 2500); return; }
@@ -3472,6 +3480,8 @@ function renderStock() {
   else if (info.status === 'diff') verdictHtml = '<div class="stk-verdict diff">⚠️ รอบที่ 1–' + rounds.length + ' ยอดยังไม่ตรงกัน — กรุณานับครั้งที่ ' + nextRound + ' เพื่อยืนยัน</div>';
   else if (info.status === 'one') verdictHtml = '<div class="stk-verdict one">⚠️ ช่องนี้มีคนนับรอบที่ 1 แล้ว (โดย <b>' + esc(rounds[0].by) + '</b>) — หากต้องการนับรอบที่ 2 กรอกยอดด้านล่าง</div>';
 
+  var mineR = !closed && info.status !== 'ok' ? stkMyRound(cur) : null;
+  if (mineR) verdictHtml += '<div class="stk-verdict diff">⛔ คุณ (<b>' + esc(userName()) + '</b>) เป็นคนนับครั้งที่ ' + mineR.round + ' แล้ว — ครั้งที่ ' + nextRound + ' ต้องเป็น<b>คนละคน</b> ให้คนอื่นมานับ</div>';
   var roundsHtml = rounds.length ? '<div class="stk-rounds">' + rounds.map(function (r) {
     var showQ = reveal || r.by === userName();
     var rCls = r.round === 1 ? '' : r.round === 2 ? ' r2' : r.round === 3 ? ' r3' : ' r4';
@@ -3627,10 +3637,7 @@ function renderStock() {
     $('stkSave').onclick = function () {
       var raw = $('stkQty').value.trim();
       if (raw === '' || isNaN(Number(raw)) || Number(raw) < 0) { toast('กรุณาใส่จำนวนที่นับได้', 2500); $('stkQty').focus(); return; }
-      var me = userName();
-      if (rounds.some(function (r) { return r.by === me; })) {
-        if (!confirm('คุณ (' + me + ') เคยนับช่อง ' + shortLoc(cur) + ' ไปแล้ว\nต้องการบันทึกซ้ำเป็นครั้งที่ ' + nextRound + ' จริงหรือไม่?')) return;
-      }
+      if (stkMyRound(cur)) { stkSaveCount(cur, Number(raw), '', ''); return; } // แสดงข้อความบล็อก (คนเดิมนับซ้ำไม่ได้)
       STKS.unlockLoc = '';
       var bx = Number($('stkBox').value) || '', pr = Number($('stkPer').value) || '', rm = Number($('stkRem').value) || '';
       var f = (bx && pr ? bx + '×' + pr : '') + (rm ? (bx && pr ? '+' : '') + rm : '');
