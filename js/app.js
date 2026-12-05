@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261205-1856'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261205-1906'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3138,6 +3138,7 @@ function stkWalkOrder() {
 }
 
 function stkSameQty(a, b) { return Math.abs(Number(a.qty) - Number(b.qty)) < 1e-6; }
+function stkCanShowQty(info, count) { return info.status === 'ok' || count.by === userName(); }
 
 // รวมผลจากเซิร์ฟเวอร์ + คิวที่รอส่งในเครื่อง → แยกตาม Location พร้อมสถานะยืนยัน
 function stkByLoc() {
@@ -3610,7 +3611,6 @@ function renderStock() {
   var cur = STK.cur, p = byLoc[cur], info = map[cur] || { rounds: [], status: 'none', latest: null };
   var rounds = info.rounds, nextRound = rounds.length + 1, closed = sess.status === 'closed';
   var draft = STKS.draft && STKS.draft.loc === cur ? STKS.draft : null;
-  var reveal = info.status === 'ok';
   var unlocked = STKS.unlockLoc === cur;
   var lockForm = !closed && info.status === 'ok' && !unlocked;
 
@@ -3622,7 +3622,7 @@ function renderStock() {
   var mineR = !closed && info.status !== 'ok' ? stkMyRound(cur) : null;
   if (mineR) verdictHtml += '<div class="stk-verdict diff">⛔ คุณ (<b>' + esc(userName()) + '</b>) เป็นคนนับครั้งที่ ' + mineR.round + ' แล้ว — ครั้งที่ ' + nextRound + ' ต้องเป็น<b>คนละคน</b> ให้คนอื่นมานับ</div>';
   var roundsHtml = rounds.length ? '<div class="stk-rounds">' + rounds.map(function (r) {
-    var showQ = reveal || r.by === userName();
+    var showQ = stkCanShowQty(info, r);
     var rCls = r.round === 1 ? '' : r.round === 2 ? ' r2' : r.round === 3 ? ' r3' : ' r4';
     return '<div class="stk-r"><span class="stk-rn' + rCls + '">ครั้งที่ ' + r.round + '</span>' +
       (showQ
@@ -3673,6 +3673,7 @@ function renderStock() {
     verdictHtml + roundsHtml + formHtml +
   '</div>';
 
+  var rowStatus = { ok: '✅ ยืนยันแล้ว', diff: '⚠️ ไม่ตรง', one: 'รอนับ 2', none: '—' };
   $('main').innerHTML =
     tabs +
     '<div class="set-head"><b>📦 นับสต๊อก</b>' +
@@ -3702,18 +3703,17 @@ function renderStock() {
     '</div>' +
     '<div id="stkList">' + (list.length ? list.slice(0, 150).map(function (l) {
       var lp = byLoc[l], li = map[l] || { rounds: [], status: 'none', latest: null }, ck = stkColorKey(li);
-      var showListQ = li.latest && (li.status === 'ok' || li.latest.by === userName());
-      var rHtml = showListQ
-        ? '<b>' + fmtQ(li.latest.qty) + '</b><div class="small muted">' + (li.status === 'ok' ? '✅ ' : li.status === 'diff' ? '⚠️ ' : '1️⃣ ') + li.rounds.length + ' ครั้ง</div>'
-        : li.status === 'diff'
-          ? '<span class="small" style="color:var(--red)"><b>⚠️ ไม่ตรง</b></span><div class="small muted">นับ ' + li.rounds.length + ' ครั้ง</div>'
-          : li.status === 'one'
-            ? '<span class="small" style="color:var(--blue)"><b>🔒 1 ครั้ง</b></span><div class="small muted">รอนับรอบ 2</div>'
-            : '<span class="small muted">—</span>';
+      var unit = partUnit(lp);
+      var counts = li.rounds.length ? '<span class="stk-row-counts">' + li.rounds.map(function (r) {
+        var value = stkCanShowQty(li, r)
+          ? '<b>' + fmtQ(r.qty) + '</b>' + (unit ? ' ' + esc(unit) : '')
+          : '🔒 ซ่อนยอด';
+        return '<span>นับ ' + esc(r.round) + ' · ' + value + (r.pending ? ' · รอส่ง' : '') + '</span>';
+      }).join('') + '</span>' : '';
       return '<button class="stk-row ' + (ck || 'none') + '" data-stkrow="' + esc(l) + '">' +
         '<div class="l">' + esc(shortLoc(l)) + '</div>' +
-        '<div class="m">' + (lp ? '<b>' + esc(lp.code) + '</b> <span class="small muted">' + esc(lp.name) + '</span>' : '<span class="muted">ช่องว่าง</span>') + '</div>' +
-        '<div class="r">' + rHtml + '</div></button>';
+        '<div class="m">' + (lp ? '<b>' + esc(lp.code) + '</b> <span class="small muted">' + esc(lp.name) + '</span>' : '<span class="muted">ช่องว่าง</span>') + counts + '</div>' +
+        '<div class="r small muted">' + rowStatus[li.status] + '</div></button>';
     }).join('') : '<div class="msg idle">ไม่มีรายการ</div>') +
       (list.length > 150 ? '<div class="count">แสดง 150 รายการแรก จาก ' + list.length + '</div>' : '') + '</div>' +
     '<div class="actions"><button class="btn primary stk-xlsx">⬇️ Export Excel</button></div>';
