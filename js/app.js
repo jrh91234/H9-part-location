@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261205-0152'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261205-0332'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3146,8 +3146,9 @@ function stkByLoc() {
     m[l].latest = rs[rs.length - 1];
     if (rs.length === 1) m[l].status = 'one';
     else {
-      var prev = rs[rs.length - 2], cur = rs[rs.length - 1];
-      m[l].status = Math.abs(Number(cur.qty) - Number(prev.qty)) < 1e-6 ? 'ok' : 'diff';
+      var curQ = Number(m[l].latest.qty);
+      var matched = rs.slice(0, -1).some(function (x) { return Math.abs(Number(x.qty) - curQ) < 1e-6; });
+      m[l].status = matched ? 'ok' : 'diff';
     }
   });
   return m;
@@ -3367,19 +3368,45 @@ function renderStock() {
   var cur = STK.cur, p = byLoc[cur], info = map[cur] || { rounds: [], status: 'none', latest: null };
   var rounds = info.rounds, nextRound = rounds.length + 1, closed = sess.status === 'closed';
   var draft = STKS.draft && STKS.draft.loc === cur ? STKS.draft : null;
+  var reveal = info.status === 'ok';
+  var unlocked = STKS.unlockLoc === cur;
+  var lockForm = !closed && info.status === 'ok' && !unlocked;
 
   var verdictHtml = '';
-  if (info.status === 'ok') verdictHtml = '<div class="stk-verdict ok">✅ ยอดตรงกัน (ครั้งที่ ' + (rounds.length - 1) + ' และครั้งที่ ' + rounds.length + ' = <b>' + fmtQ(info.latest.qty) + '</b>)</div>';
-  else if (info.status === 'diff') verdictHtml = '<div class="stk-verdict diff">⚠️ ยอดไม่ตรง (ครั้งที่ ' + (rounds.length - 1) + ': <b>' + fmtQ(rounds[rounds.length - 2].qty) + '</b> ≠ ครั้งที่ ' + rounds.length + ': <b>' + fmtQ(info.latest.qty) + '</b>) — นับครั้งที่ ' + nextRound + ' เพื่อยืนยัน</div>';
-  else if (info.status === 'one') verdictHtml = '<div class="stk-verdict one">1️⃣ นับแล้ว 1 ครั้ง (<b>' + fmtQ(info.latest.qty) + '</b>) — สามารถนับครั้งที่ 2 เพื่อยืนยัน</div>';
+  if (info.status === 'ok') verdictHtml = '<div class="stk-verdict ok">✅ ยอดตรงกันแล้ว = <b>' + fmtQ(info.latest.qty) + '</b> (จบงานช่องนี้)</div>';
+  else if (info.status === 'diff') verdictHtml = '<div class="stk-verdict diff">⚠️ รอบที่ 1–' + rounds.length + ' ยอดยังไม่ตรงกัน — กรุณานับครั้งที่ ' + nextRound + ' เพื่อยืนยัน</div>';
+  else if (info.status === 'one') verdictHtml = '<div class="stk-verdict one">⚠️ ช่องนี้มีคนนับรอบที่ 1 แล้ว (โดย <b>' + esc(rounds[0].by) + '</b>) — หากต้องการนับรอบที่ 2 กรอกยอดด้านล่าง</div>';
 
   var roundsHtml = rounds.length ? '<div class="stk-rounds">' + rounds.map(function (r) {
     return '<div class="stk-r"><span class="stk-rn">ครั้งที่ ' + r.round + '</span>' +
-      '<span class="stk-rq">' + fmtQ(r.qty) + '</span>' +
-      (r.calc ? '<span class="small muted">(' + esc(r.calc) + ')</span>' : '') +
-      (r.note ? '<span class="small muted">· ' + esc(r.note) + '</span>' : '') +
+      (reveal
+        ? '<span class="stk-rq">' + fmtQ(r.qty) + '</span>' + (r.calc ? '<span class="small muted">(' + esc(r.calc) + ')</span>' : '') + (r.note ? '<span class="small muted">· ' + esc(r.note) + '</span>' : '')
+        : '<span class="small muted">🔒 ซ่อนยอด (Blind)</span>') +
       '<span class="stk-rm">👤 ' + esc(r.by) + (r.pending ? ' ⏳' : '') + '<br>' + esc(String(r.at).slice(11, 16)) + '</span></div>';
   }).join('') + '</div>' : '';
+
+  var formHtml = '';
+  if (closed) {
+    formHtml = '<div class="msg warn small">🔒 รอบนับสต๊อกนี้ปิดแล้ว — กด <b>🔓 เปิดรอบ</b> ด้านบนหากต้องการนับเพิ่ม</div>';
+  } else if (lockForm) {
+    formHtml = '<div class="actions"><button class="btn sm" id="stkUnlock">🔓 นับซ้ำเพิ่มเติม (กรณีพิเศษ)</button></div>';
+  } else {
+    formHtml = '<div class="small"><b>📝 บันทึกการนับ ครั้งที่ ' + nextRound + '</b></div>' +
+      '<div class="stk-inrow">' +
+        '<input id="stkQty" class="stk-qty" type="number" inputmode="decimal" min="0" step="any" placeholder="0" value="' + esc(draft ? draft.qty : '') + '">' +
+        '<button type="button" class="stk-zero" id="stkZero">0 (หมด)</button>' +
+      '</div>' +
+      '<div class="stk-calc">' +
+        '<input id="stkBox" type="number" inputmode="numeric" min="0" placeholder="กล่อง">' +
+        '<span>×</span>' +
+        '<input id="stkPer" type="number" inputmode="decimal" min="0" placeholder="ชิ้น/กล่อง">' +
+        '<span>+</span>' +
+        '<input id="stkRem" type="number" inputmode="decimal" min="0" placeholder="เศษ">' +
+      '</div>' +
+      '<input id="stkNote" class="ed-note" type="text" maxlength="200" placeholder="หมายเหตุ (ถ้ามี)" value="' + esc(draft && draft.calc ? draft.calc : '') + '">' +
+      '<div class="actions"><button class="btn primary" id="stkSave">💾 บันทึกครั้งที่ ' + nextRound + '</button></div>' +
+      '<label class="stk-auto"><input type="checkbox" id="stkAuto"' + (STK.auto ? ' checked' : '') + '> บันทึกแล้วไปช่องถัดไปอัตโนมัติ</label>';
+  }
 
   var cardHtml = '<div class="stk-card">' +
     '<div class="stk-nav">' +
@@ -3391,24 +3418,7 @@ function renderStock() {
       ? '<div><b>' + esc(p.code) + '</b>' + (p.spec ? ' <span class="muted">(' + esc(p.spec) + ')</span>' : '') + ' · <span class="tag ' + lnCls(p) + '">Line ' + esc(p.line) + '</span></div><div class="small">' + esc(p.name) + '</div>'
       : '<div class="muted">⬜ ช่องว่างในระบบ (ไม่มี Part ผูกไว้)</div>') +
     '</div>' +
-    verdictHtml + roundsHtml +
-    (closed
-      ? '<div class="msg warn small">🔒 รอบนับสต๊อกนี้ปิดแล้ว — กด <b>🔓 เปิดรอบ</b> ด้านบนหากต้องการนับเพิ่ม</div>'
-      : '<div class="small"><b>📝 บันทึกการนับ ครั้งที่ ' + nextRound + '</b></div>' +
-        '<div class="stk-inrow">' +
-          '<input id="stkQty" class="stk-qty" type="number" inputmode="decimal" min="0" step="any" placeholder="0" value="' + esc(draft ? draft.qty : '') + '">' +
-          '<button type="button" class="stk-zero" id="stkZero">0 (หมด)</button>' +
-        '</div>' +
-        '<div class="stk-calc">' +
-          '<input id="stkBox" type="number" inputmode="numeric" min="0" placeholder="กล่อง">' +
-          '<span>×</span>' +
-          '<input id="stkPer" type="number" inputmode="decimal" min="0" placeholder="ชิ้น/กล่อง">' +
-          '<span>+</span>' +
-          '<input id="stkRem" type="number" inputmode="decimal" min="0" placeholder="เศษ">' +
-        '</div>' +
-        '<input id="stkNote" class="ed-note" type="text" maxlength="200" placeholder="หมายเหตุ (ถ้ามี)" value="' + esc(draft && draft.calc ? draft.calc : '') + '">' +
-        '<div class="actions"><button class="btn primary" id="stkSave">💾 บันทึกครั้งที่ ' + nextRound + '</button></div>' +
-        '<label class="stk-auto"><input type="checkbox" id="stkAuto"' + (STK.auto ? ' checked' : '') + '> บันทึกแล้วไปช่องถัดไปอัตโนมัติ</label>') +
+    verdictHtml + roundsHtml + formHtml +
   '</div>';
 
   $('main').innerHTML =
@@ -3439,15 +3449,22 @@ function renderStock() {
     '</div>' +
     '<div id="stkList">' + (list.length ? list.slice(0, 150).map(function (l) {
       var lp = byLoc[l], li = map[l] || { rounds: [], status: 'none', latest: null };
+      var rHtml = li.status === 'ok' && li.latest
+        ? '<b>' + fmtQ(li.latest.qty) + '</b><div class="small muted">✅ ' + li.rounds.length + ' ครั้ง</div>'
+        : li.status === 'diff'
+          ? '<span class="small" style="color:var(--red)"><b>⚠️ ไม่ตรง</b></span><div class="small muted">นับ ' + li.rounds.length + ' ครั้ง</div>'
+          : li.status === 'one'
+            ? '<span class="small" style="color:var(--blue)"><b>🔒 1 ครั้ง</b></span><div class="small muted">รอนับรอบ 2</div>'
+            : '<span class="small muted">—</span>';
       return '<button class="stk-row ' + li.status + '" data-stkrow="' + esc(l) + '">' +
         '<div class="l">' + esc(shortLoc(l)) + '</div>' +
         '<div class="m">' + (lp ? '<b>' + esc(lp.code) + '</b> <span class="small muted">' + esc(lp.name) + '</span>' : '<span class="muted">ช่องว่าง</span>') + '</div>' +
-        '<div class="r">' + (li.latest ? '<b>' + fmtQ(li.latest.qty) + '</b><div class="small muted">นับ ' + li.rounds.length + ' ครั้ง</div>' : '<span class="small muted">—</span>') + '</div></button>';
+        '<div class="r">' + rHtml + '</div></button>';
     }).join('') : '<div class="msg idle">ไม่มีรายการ</div>') +
       (list.length > 150 ? '<div class="count">แสดง 150 รายการแรก จาก ' + list.length + '</div>' : '') + '</div>' +
     '<div class="actions"><button class="btn primary" id="stkXlsx">⬇️ Export Excel</button></div>';
 
-  if ($('stkSessSel')) $('stkSessSel').onchange = function () { STK.sid = this.value; STKS.draft = null; saveStk(); syncStockCounts().then(renderStock, renderStock); renderStock(); };
+  if ($('stkSessSel')) $('stkSessSel').onchange = function () { STK.sid = this.value; STKS.draft = null; STKS.unlockLoc = ''; saveStk(); syncStockCounts().then(renderStock, renderStock); renderStock(); };
   $('stkNewS').onclick = openNewStockSession;
   $('stkSync').onclick = function () { loadStockSessions().then(function () { return syncStockCounts(); }).then(renderStock, renderStock); };
   if ($('stkToggleS')) $('stkToggleS').onclick = function () {
@@ -3458,10 +3475,12 @@ function renderStock() {
   };
 
   var walk = stkWalkOrder(), wi = walk.indexOf(cur);
-  $('stkPrev').onclick = function () { STK.cur = walk[(wi - 1 + walk.length) % walk.length]; STKS.draft = null; saveStk(); renderStock(); };
-  $('stkNext').onclick = function () { STK.cur = walk[(wi + 1) % walk.length]; STKS.draft = null; saveStk(); renderStock(); };
+  $('stkPrev').onclick = function () { STK.cur = walk[(wi - 1 + walk.length) % walk.length]; STKS.draft = null; STKS.unlockLoc = ''; saveStk(); renderStock(); };
+  $('stkNext').onclick = function () { STK.cur = walk[(wi + 1) % walk.length]; STKS.draft = null; STKS.unlockLoc = ''; saveStk(); renderStock(); };
 
-  if (!closed) {
+  if ($('stkUnlock')) $('stkUnlock').onclick = function () { STKS.unlockLoc = cur; renderStock(); };
+
+  if (!closed && !lockForm) {
     var calcFormula = '';
     function recalc() {
       var bx = Number($('stkBox').value), pr = Number($('stkPer').value), rm = Number($('stkRem').value);
@@ -3476,6 +3495,11 @@ function renderStock() {
     $('stkSave').onclick = function () {
       var raw = $('stkQty').value.trim();
       if (raw === '' || isNaN(Number(raw)) || Number(raw) < 0) { toast('กรุณาใส่จำนวนที่นับได้', 2500); $('stkQty').focus(); return; }
+      var me = userName();
+      if (rounds.some(function (r) { return r.by === me; })) {
+        if (!confirm('คุณ (' + me + ') เคยนับช่อง ' + shortLoc(cur) + ' ไปแล้ว\nต้องการบันทึกซ้ำเป็นครั้งที่ ' + nextRound + ' จริงหรือไม่?')) return;
+      }
+      STKS.unlockLoc = '';
       stkSaveCount(cur, Number(raw), calcFormula || (draft && draft.calc) || '', $('stkNote').value.trim());
     };
     $('stkQty').onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); $('stkSave').click(); } };
