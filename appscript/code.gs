@@ -21,6 +21,9 @@ const STK_SESS_SHEET = 'StockSessions'; // รอบนับสต๊อก (�
 const STK_SESS_HEADERS = ['session_id', 'title', 'status', 'created_by', 'created_at', 'closed_by', 'closed_at', 'note'];
 const STK_CNT_SHEET = 'StockCounts'; // ผลนับสต๊อกแต่ละช่อง (รองรับนับซ้ำครั้งที่ 1, 2, 3, 4... เพื่อยืนยัน)
 const STK_CNT_HEADERS = ['session_id', 'loc', 'round', 'part_code', 'qty', 'calc', 'by', 'at', 'note'];
+// รูปถ่ายประกอบการนับ: ย่อ/บีบอัดจากหน้าเว็บ (JPEG ~20–35 KB) เก็บเป็น data URL ในชีทเดียวกัน — ไม่ต้องขอสิทธิ์ Google Drive เพิ่ม
+const STK_PHOTO_SHEET = 'StockPhotos';
+const STK_PHOTO_HEADERS = ['session_id', 'loc', 'round', 'by', 'at', 'photo'];
 const TZ = 'Asia/Bangkok';
 const DEFAULT_PIN = '1234'; // เปลี่ยนได้ที่ Project Settings → Script Properties → ADMIN_PIN
 const LOC_RE = /^H9-L\d+-\d{2}$/;
@@ -33,7 +36,7 @@ const API_ACTIONS = { ping: ping, checkPin: checkPin, getAssignments: getAssignm
   getPicks: getPicks, pickItem: pickItem, unpickItem: unpickItem, resetPicks: resetPicks,
   getPickStats: getPickStats, getPickDetail: getPickDetail, getPickJobs: getPickJobs, createPickJob: createPickJob, closePickJob: closePickJob,
   getStockSessions: getStockSessions, createStockSession: createStockSession, closeStockSession: closeStockSession, reopenStockSession: reopenStockSession,
-  getStockCounts: getStockCounts, addStockCount: addStockCount, deleteStockCount: deleteStockCount };
+  getStockCounts: getStockCounts, getStockPhoto: getStockPhoto, addStockCount: addStockCount, deleteStockCount: deleteStockCount };
 
 function doPost(e) {
   let out;
@@ -485,9 +488,18 @@ function readStkCnt_(sh, sessionId) {
       code: String(r[3]).trim(), qty: Number(r[4]) || 0, calc: String(r[5] || ''), by: String(r[6]), at: ts_(r[7]), note: String(r[8] || '') };
   }).filter(function (r) { return (!sessionId || r.sid === sessionId) && r.loc; });
 }
-function publicStkCnt_(rows) {
+function stkPhotoSheet_() { return sheetWith_(STK_PHOTO_SHEET, STK_PHOTO_HEADERS); }
+// ช่อง/ครั้งที่ที่มีรูปแนบ (อ่านเฉพาะ 3 คอลัมน์แรก ไม่อ่านตัวรูป)
+function stkPhotoSet_(sessionId) {
+  const sh = stkPhotoSheet_(), n = sh.getLastRow() - 1, set = {};
+  if (n <= 0) return set;
+  sh.getRange(2, 1, n, 3).getValues().forEach(function (r) { if (String(r[0]) === sessionId) set[String(r[1]) + '|' + Number(r[2])] = (set[String(r[1]) + '|' + Number(r[2])] || 0) + 1; });
+  return set;
+}
+function publicStkCnt_(rows, pset) {
+  pset = pset || (rows.length ? stkPhotoSet_(rows[0].sid) : {});
   return rows.map(function (r) {
-    return { loc: r.loc, round: r.round, code: r.code, qty: r.qty, calc: r.calc, by: r.by, at: r.at, note: r.note };
+    return { loc: r.loc, round: r.round, code: r.code, qty: r.qty, calc: r.calc, by: r.by, at: r.at, note: r.note, photo: pset[r.loc + '|' + r.round] || 0 };
   }).sort(function (a, b) { return a.at < b.at ? -1 : a.at > b.at ? 1 : a.round - b.round; });
 }
 
@@ -586,6 +598,10 @@ function addStockCount(by, sessionId, item) {
     rows.forEach(function (r) { if (r.loc === loc && r.round > maxR) maxR = r.round; });
     const round = maxR + 1, at = now_();
     sh.appendRow([sessionId, loc, String(round), code, String(qRound), calc, by, at, note]);
+    (Array.isArray(item.photos) ? item.photos : item.photo ? [item.photo] : []).slice(0, 3).forEach(function (ph) {
+      ph = String(ph || '');
+      if (/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/=]+$/.test(ph) && ph.length < 49000) stkPhotoSheet_().appendRow([sessionId, loc, String(round), by, at, ph]);
+    });
     return { round: round, rows: publicStkCnt_(readStkCnt_(sh, sessionId)) };
   } finally {
     lock.releaseLock();
@@ -605,6 +621,9 @@ function deleteStockCount(by, sessionId, loc, round) {
     if (sess && sess.status === 'closed') throw new Error('รอบนับสต๊อกนี้ปิดแล้ว');
     const sh = stkCntSheet_(), rows = readStkCnt_(sh, sessionId);
     const targets = rows.filter(function (r) { return r.loc === loc && r.round === round; });
+    const psh = stkPhotoSheet_(), pn = psh.getLastRow() - 1;
+    if (pn > 0) psh.getRange(2, 1, pn, 3).getValues().map(function (r, i) { return { row: i + 2, sid: String(r[0]), loc: String(r[1]), round: Number(r[2]) }; })
+      .filter(function (r) { return r.sid === sessionId && r.loc === loc && r.round === round; }).sort(function (a, b) { return b.row - a.row; }).forEach(function (r) { psh.deleteRow(r.row); });
     targets.sort(function (a, b) { return b.row - a.row; }).forEach(function (r) {
       sh.deleteRow(r.row);
       logSheet_().appendRow([now_(), by, 'delete_stock_count', loc, String(r.qty), '', 'ครั้งที่ ' + round + ' (เดิมโดย ' + r.by + ')']);
@@ -613,4 +632,14 @@ function deleteStockCount(by, sessionId, loc, round) {
   } finally {
     lock.releaseLock();
   }
+}
+
+/** รูปที่แนบกับการนับ (ช่อง + ครั้งที่) → [{ by, at, photo(data URL) }] */
+function getStockPhoto(sessionId, loc, round) {
+  sessionId = cleanId_(sessionId, 40); loc = String(loc || '').trim().toUpperCase(); round = Number(round);
+  const sh = stkPhotoSheet_(), n = sh.getLastRow() - 1;
+  if (n <= 0) return [];
+  return sh.getRange(2, 1, n, STK_PHOTO_HEADERS.length).getValues()
+    .filter(function (r) { return String(r[0]) === sessionId && String(r[1]) === loc && (!round || Number(r[2]) === round); })
+    .map(function (r) { return { round: Number(r[2]), by: String(r[3]), at: ts_(r[4]), photo: String(r[5]) }; });
 }

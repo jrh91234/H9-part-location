@@ -534,3 +534,11 @@ a.btn { text-decoration: none; color: inherit; display: block; }
 .stk-bay-cell.ok { background: var(--green); border-color: var(--green); color: #fff; }
 .stk-bay-cell.cur { box-shadow: 0 0 0 2px #fff, 0 0 0 4px #1f2937; }
 .stk-bay-void { min-height: 58px; }
+/* 📷 รูปประกอบการนับ */
+.stk-photos { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+.stk-thumb { position: relative; width: 72px; height: 72px; }
+.stk-thumb img { width: 100%; height: 100%; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); }
+.stk-thumb button { position: absolute; top: -6px; right: -6px; width: 24px; height: 24px; border-radius: 50%; border: 0; background: var(--red); color: #fff; font-size: 12px; }
+.stk-camb { display: inline-flex; align-items: center; gap: 6px; padding: 10px 14px; border: 1px dashed var(--blue); border-radius: 12px; color: var(--blue); font-weight: 600; background: var(--blue-soft); cursor: pointer; }
+.stk-ph { border: 1px solid var(--line); background: var(--card); border-radius: 8px; padding: 2px 6px; font-size: 14px; }
+.stk-phbig { display: block; max-width: 100%; margin: 8px auto 2px; border-radius: 10px; border: 1px solid var(--line); }
