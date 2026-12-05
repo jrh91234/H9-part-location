@@ -37,7 +37,7 @@ const API_ACTIONS = { ping: ping, checkPin: checkPin, getAssignments: getAssignm
   getPicks: getPicks, pickItem: pickItem, unpickItem: unpickItem, resetPicks: resetPicks,
   getPickStats: getPickStats, getPickDetail: getPickDetail, getPickJobs: getPickJobs, createPickJob: createPickJob, closePickJob: closePickJob,
   getStockSessions: getStockSessions, createStockSession: createStockSession, closeStockSession: closeStockSession, reopenStockSession: reopenStockSession,
-  getStockCounts: getStockCounts, getStockPhoto: getStockPhoto, addStockCount: addStockCount, deleteStockCount: deleteStockCount };
+  getStockCounts: getStockCounts, getStockPhoto: getStockPhoto, checkDrive: checkDrive, addStockCount: addStockCount, deleteStockCount: deleteStockCount };
 
 function doPost(e) {
   let out;
@@ -676,4 +676,10 @@ function authorizeDrive() {
   const f = stkPhotoFolder_('');
   Logger.log('พร้อมเก็บรูปที่โฟลเดอร์: ' + f.getName() + ' — ' + f.getUrl());
   return f.getUrl();
+}
+
+/** เช็คว่าเก็บรูปใน Google Drive ได้หรือยัง (ใช้ตอนตั้งค่าครั้งแรก) */
+function checkDrive() {
+  try { const f = stkPhotoFolder_(''); return { ok: true, folder: f.getName(), url: f.getUrl() }; }
+  catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
 }
