@@ -3449,6 +3449,7 @@ function renderStock() {
     '<button class="btn sm primary" id="stkNewS">➕ รอบใหม่</button>' +
     '<button class="btn sm" id="stkSync" aria-label="ซิงค์">🔄</button>' +
     (sess ? '<button class="btn sm" id="stkToggleS">' + (sess.status === 'closed' ? '🔓 เปิดรอบ' : '🔒 ปิดรอบ') + '</button>' : '') +
+    (sess ? '<button class="btn sm primary stk-xlsx" aria-label="Export Excel">⬇️ Export Excel</button>' : '') +
   '</div>';
 
   if (!sess) {
@@ -3565,7 +3566,7 @@ function renderStock() {
         '<div class="r">' + rHtml + '</div></button>';
     }).join('') : '<div class="msg idle">ไม่มีรายการ</div>') +
       (list.length > 150 ? '<div class="count">แสดง 150 รายการแรก จาก ' + list.length + '</div>' : '') + '</div>' +
-    '<div class="actions"><button class="btn primary" id="stkXlsx">⬇️ Export Excel</button></div>';
+    '<div class="actions"><button class="btn primary stk-xlsx">⬇️ Export Excel</button></div>';
 
   if ($('stkSessSel')) $('stkSessSel').onchange = function () { STK.sid = this.value; STKS.draft = null; STKS.unlockLoc = ''; saveStk(); syncStockCounts().then(renderStock, renderStock); renderStock(); };
   $('stkNewS').onclick = openNewStockSession;
@@ -3724,12 +3725,15 @@ function renderStock() {
   Array.prototype.forEach.call(document.querySelectorAll('[data-stkf]'), function (b) {
     b.onclick = function () { STK.f = b.getAttribute('data-stkf'); saveStk(); renderStock(); };
   });
-  $('stkXlsx').onclick = function () {   // ดึงยอดล่าสุดจากทุกเครื่องก่อน แล้วค่อย Export
-    var b = this; b.disabled = true; toast('กำลังดึงยอดนับ + ยอด Kingdee ล่าสุดก่อน Export…', 2000);
-    Promise.all([syncStockCounts().catch(function () {}), loadKd(true).catch(function () {})])
-      .then(function () { return stkPhotoLinks().catch(function () { return {}; }); })
-      .then(function (links) { try { exportStockXlsx(links); } catch (e) { toast('Export ไม่สำเร็จ: ' + e.message, 4000); } if ($('stkXlsx')) $('stkXlsx').disabled = false; });
-  };
+  Array.prototype.forEach.call(document.querySelectorAll('.stk-xlsx'), function (btn) {
+    btn.onclick = function () {   // ดึงยอดนับ + ยอด Kingdee ล่าสุดก่อน แล้วค่อย Export
+      var setDis = function (v) { Array.prototype.forEach.call(document.querySelectorAll('.stk-xlsx'), function (x) { x.disabled = v; }); };
+      setDis(true); toast('กำลังดึงยอดนับ + ยอด Kingdee ล่าสุดก่อน Export…', 2000);
+      Promise.all([syncStockCounts().catch(function () {}), loadKd(true).catch(function () {})])
+        .then(function () { return stkPhotoLinks().catch(function () { return {}; }); })
+        .then(function (links) { try { exportStockXlsx(links); } catch (e) { toast('Export ไม่สำเร็จ: ' + e.message, 4000); } setDis(false); });
+    };
+  });
 }
 
 function downloadCsv(name, rows) {
