@@ -20,7 +20,9 @@ const PJOB_HEADERS = ['job_no', 'model', 'qty', 'status', 'created_by', 'created
 const STK_SESS_SHEET = 'StockSessions'; // รอบนับสต๊อก (เปิด/ปิดรอบได้ · นับหลายเครื่องพร้อมกัน)
 const STK_SESS_HEADERS = ['session_id', 'title', 'status', 'created_by', 'created_at', 'closed_by', 'closed_at', 'note'];
 const STK_CNT_SHEET = 'StockCounts'; // ผลนับสต๊อกแต่ละช่อง (รองรับนับซ้ำครั้งที่ 1, 2, 3, 4... เพื่อยืนยัน)
-const STK_CNT_HEADERS = ['session_id', 'loc', 'round', 'part_code', 'qty', 'calc', 'by', 'at', 'note'];
+// คอลัมน์: ยอดรวม (qty) + แยก กล่อง / ชิ้นต่อกล่อง / เศษ + วิธีคำนวณ (calc) — ชีตรุ่นเก่า (9 คอลัมน์) แปลงให้อัตโนมัติ
+const STK_CNT_HEADERS = ['session_id', 'loc', 'round', 'part_code', 'spec', 'qty', 'boxes (กล่อง)', 'packing_std (ชิ้น/กล่อง)', 'remainder (เศษ)', 'calc (วิธีคำนวณ)', 'by', 'at', 'note'];
+const STK_CNT_OLD_HEADERS = ['session_id', 'loc', 'round', 'part_code', 'qty', 'calc', 'by', 'at', 'note'];
 // รูปถ่ายประกอบการนับ: เก็บไฟล์ใน Google Drive (โฟลเดอร์ "H9 Part Location - รูปนับสต๊อก" / รอบนับ) · ชีทเก็บ drive:<fileId>
 // ถ้า Drive ใช้ไม่ได้ (ยังไม่อนุญาต) และรูปเล็กพอ → เก็บเป็น data URL ในชีทแทน (กันรูปหาย)
 const STK_PHOTO_SHEET = 'StockPhotos';
@@ -466,7 +468,30 @@ function getPickDetail(pickId) {
 // ======================= 📦 นับสต๊อก (StockSessions + StockCounts) =======================
 // 1 รอบนับ = SC-YYMMDD-NNN · นับหลายเครื่องพร้อมกันได้ · นับซ้ำช่องเดิมได้ครั้งที่ 2, 3, 4... เพื่อยืนยัน
 function stkSessSheet_() { return sheetWith_(STK_SESS_SHEET, STK_SESS_HEADERS); }
-function stkCntSheet_() { return sheetWith_(STK_CNT_SHEET, STK_CNT_HEADERS); }
+// แยกตัวเลขจากวิธีคำนวณ "11×500+20" → { boxes: 11, per: 500, rem: 20 }
+function parseCalc_(calc) {
+  const m = String(calc || '').replace(/\s/g, '').match(/^(\d+(?:\.\d+)?)[×x\*](\d+(?:\.\d+)?)(?:\+(\d+(?:\.\d+)?))?$/i);
+  return m ? { boxes: m[1], per: m[2], rem: m[3] || '' } : null;
+}
+function stkCntSheet_() {
+  const sh = sheetWith_(STK_CNT_SHEET, STK_CNT_HEADERS);
+  const head = sh.getRange(1, 1, 1, Math.max(sh.getLastColumn(), 1)).getValues()[0].map(String);
+  if (head[4] === 'qty' && head.length <= STK_CNT_OLD_HEADERS.length + 1) {   // ชีตรุ่นเก่า → แปลงเป็นคอลัมน์ใหม่ (ข้อมูลเดิมไม่หาย)
+    const n = sh.getLastRow() - 1;
+    const old = n > 0 ? sh.getRange(2, 1, n, STK_CNT_OLD_HEADERS.length).getValues() : [];
+    const rows = old.map(function (r) {
+      const c = parseCalc_(r[5]) || {};
+      return [r[0], r[1], r[2], r[3], '', r[4], c.boxes || '', c.per || '', c.rem || '', r[5], r[6], r[7], r[8]];
+    });
+    sh.clear();
+    sh.getRange(1, 1, 1, STK_CNT_HEADERS.length).setValues([STK_CNT_HEADERS]);
+    sh.getRange(1, 1, sh.getMaxRows(), STK_CNT_HEADERS.length).setNumberFormat('@');
+    sh.getRange(1, 6, sh.getMaxRows(), 4).setNumberFormat('0.###');   // qty / boxes / per_box / remainder เป็นตัวเลข
+    if (rows.length) sh.getRange(2, 1, rows.length, STK_CNT_HEADERS.length).setValues(rows);
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
 function readStkSess_(sh) {
   const n = sh.getLastRow() - 1;
   if (n <= 0) return [];
@@ -488,7 +513,7 @@ function readStkCnt_(sh, sessionId) {
   if (n <= 0) return [];
   return sh.getRange(2, 1, n, STK_CNT_HEADERS.length).getValues().map(function (r, i) {
     return { row: i + 2, sid: String(r[0]).trim(), loc: String(r[1]).trim(), round: Number(r[2]) || 1,
-      code: String(r[3]).trim(), qty: Number(r[4]) || 0, calc: String(r[5] || ''), by: String(r[6]), at: ts_(r[7]), note: String(r[8] || '') };
+      code: String(r[3]).trim(), spec: String(r[4] || ''), qty: Number(r[5]) || 0, calc: String(r[9] || ''), by: String(r[10]), at: ts_(r[11]), note: String(r[12] || '') };
   }).filter(function (r) { return (!sessionId || r.sid === sessionId) && r.loc; });
 }
 function stkPhotoSheet_() { return sheetWith_(STK_PHOTO_SHEET, STK_PHOTO_HEADERS); }
@@ -600,7 +625,9 @@ function addStockCount(by, sessionId, item) {
     let maxR = 0;
     rows.forEach(function (r) { if (r.loc === loc && r.round > maxR) maxR = r.round; });
     const round = maxR + 1, at = now_();
-    sh.appendRow([sessionId, loc, String(round), code, String(qRound), calc, by, at, note]);
+    const pc = parseCalc_(calc) || {}, num = function (v) { v = Number(v); return isFinite(v) && v > 0 ? v : ''; };
+    const boxes = num(item.boxes !== undefined ? item.boxes : pc.boxes), per = num(item.perBox !== undefined ? item.perBox : pc.per), rem = num(item.remainder !== undefined ? item.remainder : pc.rem);
+    sh.appendRow([sessionId, loc, String(round), code, cleanId_(item.spec, 60), qRound, boxes, per, rem, calc, by, at, note]);
     let photoErr = '';
     (Array.isArray(item.photos) ? item.photos : item.photo ? [item.photo] : []).slice(0, 3).forEach(function (ph, i) {
       ph = String(ph || '');

@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261205-0417'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261205-0429'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3243,13 +3243,15 @@ function openStkPhotos(loc, round, local) {
     }).join('') : '<div class="msg warn">ไม่พบรูป</div>';
   }, function (e) { if ($('stkPhBody')) $('stkPhBody').innerHTML = '<div class="msg err">โหลดรูปไม่ได้: ' + esc(e.network ? 'เชื่อมต่อไม่สำเร็จ' : e.message) + '</div>'; });
 }
-function stkSaveCount(loc, qty, calc, note) {
+function stkSaveCount(loc, qty, calc, note, pack) {
   if (!STK.sid) { toast('กรุณาสร้างหรือเลือกรอบนับสต๊อกก่อน', 2500); return; }
   var sess = stkCurSess();
   if (sess && sess.status === 'closed') { toast('รอบนับสต๊อกนี้ปิดแล้ว', 2500); return; }
   var p = byLoc[loc];
   var photos = stkPhotosOf(loc).slice();
-  var op = { sid: STK.sid, by: userName(), at: nowLocal(), item: { loc: loc, code: p ? p.code : '', qty: qty, calc: calc || '', note: note || '', photos: photos } };
+  pack = pack || {};
+  var op = { sid: STK.sid, by: userName(), at: nowLocal(), item: { loc: loc, code: p ? p.code : '', spec: p ? p.spec || '' : '', qty: qty, calc: calc || '', note: note || '', photos: photos,
+    boxes: pack.boxes || '', perBox: pack.perBox || '', remainder: pack.remainder || '' } };
   STKS.photos = null;
   if (apiUrl()) {
     STKQ.push(op); jset('h9pl_stockq', STKQ);
@@ -3578,10 +3580,14 @@ function renderStock() {
         if (!confirm('คุณ (' + me + ') เคยนับช่อง ' + shortLoc(cur) + ' ไปแล้ว\nต้องการบันทึกซ้ำเป็นครั้งที่ ' + nextRound + ' จริงหรือไม่?')) return;
       }
       STKS.unlockLoc = '';
-      stkSaveCount(cur, Number(raw), calcFormula || (draft && draft.calc) || '', $('stkNote').value.trim());
+      var bx = Number($('stkBox').value) || '', pr = Number($('stkPer').value) || '', rm = Number($('stkRem').value) || '';
+      var f = (bx && pr ? bx + '×' + pr : '') + (rm ? (bx && pr ? '+' : '') + rm : '');
+      stkSaveCount(cur, Number(raw), f || calcFormula || (draft && draft.calc) || '', $('stkNote').value.trim(), { boxes: bx, perBox: pr, remainder: rm });
     };
     $('stkQty').onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); $('stkSave').click(); } };
-    var keepForm = function () { return { qty: $('stkQty').value, note: $('stkNote').value }; }, putForm = function (f) { if ($('stkQty')) $('stkQty').value = f.qty; if ($('stkNote')) $('stkNote').value = f.note; };
+    var FK = ['stkQty', 'stkNote', 'stkBox', 'stkPer', 'stkRem'];
+    var keepForm = function () { var f = {}; FK.forEach(function (k) { f[k] = $(k) ? $(k).value : ''; }); return f; },
+      putForm = function (f) { FK.forEach(function (k) { if ($(k)) $(k).value = f[k]; }); };
     if ($('stkPhotoIn')) $('stkPhotoIn').onchange = function () {
       var f = this.files && this.files[0], kept = keepForm(); if (!f) return;
       toast('กำลังย่อรูป…', 1200);
