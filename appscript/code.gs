@@ -17,6 +17,10 @@ const PICK_SHEET = 'Picks'; // ใบเบิก (หน้า 🧾 เบิ�
 const PICK_HEADERS = ['pick_id', 'item_key', 'part_code', 'qty', 'unit', 'status', 'by', 'at', 'model', 'job', 'crew', 'total', 'order_qty'];
 const PJOB_SHEET = 'PickJobs'; // Job ที่สร้างในแอป (ตอนไม่มี Job order ให้เลือก) — ไม่แตะระบบ Job-order-tracking
 const PJOB_HEADERS = ['job_no', 'model', 'qty', 'status', 'created_by', 'created_at', 'closed_by', 'closed_at', 'note'];
+const STK_SESS_SHEET = 'StockSessions'; // รอบนับสต๊อก (เปิด/ปิดรอบได้ · นับหลายเครื่องพร้อมกัน)
+const STK_SESS_HEADERS = ['session_id', 'title', 'status', 'created_by', 'created_at', 'closed_by', 'closed_at', 'note'];
+const STK_CNT_SHEET = 'StockCounts'; // ผลนับสต๊อกแต่ละช่อง (รองรับนับซ้ำครั้งที่ 1, 2, 3, 4... เพื่อยืนยัน)
+const STK_CNT_HEADERS = ['session_id', 'loc', 'round', 'part_code', 'qty', 'calc', 'by', 'at', 'note'];
 const TZ = 'Asia/Bangkok';
 const DEFAULT_PIN = '1234'; // เปลี่ยนได้ที่ Project Settings → Script Properties → ADMIN_PIN
 const LOC_RE = /^H9-L\d+-\d{2}$/;
@@ -27,7 +31,9 @@ const API_ACTIONS = { ping: ping, checkPin: checkPin, getAssignments: getAssignm
   revertAssignment: revertAssignment, getLog: getLog,
   reportNewPart: reportNewPart, getNewParts: getNewParts, deleteNewPart: deleteNewPart,
   getPicks: getPicks, pickItem: pickItem, unpickItem: unpickItem, resetPicks: resetPicks,
-  getPickStats: getPickStats, getPickDetail: getPickDetail, getPickJobs: getPickJobs, createPickJob: createPickJob, closePickJob: closePickJob };
+  getPickStats: getPickStats, getPickDetail: getPickDetail, getPickJobs: getPickJobs, createPickJob: createPickJob, closePickJob: closePickJob,
+  getStockSessions: getStockSessions, createStockSession: createStockSession, closeStockSession: closeStockSession, reopenStockSession: reopenStockSession,
+  getStockCounts: getStockCounts, addStockCount: addStockCount };
 
 function doPost(e) {
   let out;
@@ -61,7 +67,9 @@ function setupFromMenu() {
   newSheet_();
   pickSheet_();
   pjobSheet_();
-  SpreadsheetApp.getUi().alert('พร้อมใช้งาน: ชีต "' + ASSIGN_SHEET + '", "' + LOG_SHEET + '", "' + NEW_SHEET + '" และ "' + PICK_SHEET + '"');
+  stkSessSheet_();
+  stkCntSheet_();
+  SpreadsheetApp.getUi().alert('พร้อมใช้งาน: ชีต "' + ASSIGN_SHEET + '", "' + LOG_SHEET + '", "' + NEW_SHEET + '", "' + PICK_SHEET + '", "' + STK_SESS_SHEET + '" และ "' + STK_CNT_SHEET + '"');
 }
 
 // ======================= ชีต =======================
@@ -446,4 +454,140 @@ function getPickDetail(pickId) {
   return sh.getRange(2, 1, n, PICK_HEADERS.length).getValues().filter(function (r) { return String(r[0]) === pickId && String(r[5]) === 'picked'; })
     .map(function (r) { return { key: String(r[1]), code: String(r[2]), qty: String(r[3]), unit: String(r[4]), by: String(r[6]), at: ts_(r[7]), crew: String(r[10] || '') }; })
     .sort(function (a, b) { return a.at < b.at ? -1 : 1; });
+}
+
+
+// ======================= 📦 นับสต๊อก (StockSessions + StockCounts) =======================
+// 1 รอบนับ = SC-YYMMDD-NNN · นับหลายเครื่องพร้อมกันได้ · นับซ้ำช่องเดิมได้ครั้งที่ 2, 3, 4... เพื่อยืนยัน
+function stkSessSheet_() { return sheetWith_(STK_SESS_SHEET, STK_SESS_HEADERS); }
+function stkCntSheet_() { return sheetWith_(STK_CNT_SHEET, STK_CNT_HEADERS); }
+function readStkSess_(sh) {
+  const n = sh.getLastRow() - 1;
+  if (n <= 0) return [];
+  return sh.getRange(2, 1, n, STK_SESS_HEADERS.length).getValues().map(function (r, i) {
+    return { row: i + 2, id: String(r[0]).trim(), title: String(r[1]), status: String(r[2]) || 'open',
+      by: String(r[3]), at: ts_(r[4]), closedBy: String(r[5]), closedAt: ts_(r[6]), note: String(r[7] || '') };
+  }).filter(function (r) { return r.id; });
+}
+function publicStkSess_(rows) {
+  return rows.map(function (r) {
+    return { id: r.id, title: r.title, status: r.status, by: r.by, at: r.at, closedBy: r.closedBy, closedAt: r.closedAt, note: r.note };
+  }).sort(function (a, b) {
+    if ((a.status === 'open') !== (b.status === 'open')) return a.status === 'open' ? -1 : 1;
+    return a.at < b.at ? 1 : -1;
+  });
+}
+function readStkCnt_(sh, sessionId) {
+  const n = sh.getLastRow() - 1;
+  if (n <= 0) return [];
+  return sh.getRange(2, 1, n, STK_CNT_HEADERS.length).getValues().map(function (r, i) {
+    return { row: i + 2, sid: String(r[0]).trim(), loc: String(r[1]).trim(), round: Number(r[2]) || 1,
+      code: String(r[3]).trim(), qty: Number(r[4]) || 0, calc: String(r[5] || ''), by: String(r[6]), at: ts_(r[7]), note: String(r[8] || '') };
+  }).filter(function (r) { return (!sessionId || r.sid === sessionId) && r.loc; });
+}
+function publicStkCnt_(rows) {
+  return rows.map(function (r) {
+    return { loc: r.loc, round: r.round, code: r.code, qty: r.qty, calc: r.calc, by: r.by, at: r.at, note: r.note };
+  }).sort(function (a, b) { return a.at < b.at ? -1 : a.at > b.at ? 1 : a.round - b.round; });
+}
+
+/** รายการรอบนับสต๊อกทั้งหมด (รอบที่เปิดอยู่ขึ้นก่อน) */
+function getStockSessions() { return publicStkSess_(readStkSess_(stkSessSheet_())); }
+
+/** สร้างรอบนับสต๊อกใหม่ (ทุกคนสร้างได้) → { session, sessions } */
+function createStockSession(by, title, note) {
+  by = cleanBy_(by);
+  title = cleanId_(title, 80);
+  if (!title) throw new Error('กรุณาใส่ชื่อรอบนับสต๊อก');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const sh = stkSessSheet_(), rows = readStkSess_(sh);
+    const pre = 'SC-' + Utilities.formatDate(new Date(), TZ, 'yyMMdd') + '-';
+    let seq = 0;
+    rows.forEach(function (r) { if (r.id.indexOf(pre) === 0) seq = Math.max(seq, Number(r.id.slice(pre.length)) || 0); });
+    const id = pre + ('00' + (seq + 1)).slice(-3), at = now_();
+    note = cleanId_(note, 200);
+    sh.appendRow([id, title, 'open', by, at, '', '', note]);
+    logSheet_().appendRow([at, by, 'create_stock_session', '', '', id, title]);
+    const list = publicStkSess_(readStkSess_(sh));
+    return { session: list.filter(function (s) { return s.id === id; })[0], sessions: list };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** ปิดรอบนับสต๊อก */
+function closeStockSession(by, sessionId) {
+  by = cleanBy_(by); sessionId = cleanId_(sessionId, 40);
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const sh = stkSessSheet_(), at = now_();
+    readStkSess_(sh).filter(function (r) { return r.id === sessionId && r.status !== 'closed'; }).forEach(function (r) {
+      sh.getRange(r.row, 3).setValue('closed');
+      sh.getRange(r.row, 6, 1, 2).setValues([[by, at]]);
+    });
+    logSheet_().appendRow([at, by, 'close_stock_session', '', sessionId, '', '']);
+    return publicStkSess_(readStkSess_(sh));
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** เปิดรอบนับสต๊อกที่ปิดไปแล้วอีกครั้ง */
+function reopenStockSession(by, sessionId) {
+  by = cleanBy_(by); sessionId = cleanId_(sessionId, 40);
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const sh = stkSessSheet_(), at = now_();
+    readStkSess_(sh).filter(function (r) { return r.id === sessionId && r.status === 'closed'; }).forEach(function (r) {
+      sh.getRange(r.row, 3).setValue('open');
+      sh.getRange(r.row, 6, 1, 2).setValues([['', '']]);
+    });
+    logSheet_().appendRow([at, by, 'reopen_stock_session', '', '', sessionId, '']);
+    return publicStkSess_(readStkSess_(sh));
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** ผลนับสต๊อกทั้งหมดของรอบนี้ */
+function getStockCounts(sessionId) {
+  sessionId = cleanId_(sessionId, 40);
+  if (!sessionId) return [];
+  return publicStkCnt_(readStkCnt_(stkCntSheet_(), sessionId));
+}
+
+/**
+ * บันทึกผลนับ 1 ช่อง (รองรับนับซ้ำครั้งที่ 1, 2, 3, 4... — เซิร์ฟเวอร์กำหนดเลขครั้งให้อัตโนมัติภายใต้ Lock)
+ * item: { loc, code, qty, calc, note }
+ */
+function addStockCount(by, sessionId, item) {
+  by = cleanBy_(by); sessionId = cleanId_(sessionId, 40); item = item || {};
+  const loc = String(item.loc || '').trim().toUpperCase();
+  if (!sessionId) throw new Error('ยังไม่ได้เลือกรอบนับสต๊อก');
+  if (!LOC_RE.test(loc)) throw new Error('รูปแบบ Location ไม่ถูกต้อง: ' + loc);
+  const qty = Number(item.qty);
+  if (!isFinite(qty) || qty < 0) throw new Error('จำนวนไม่ถูกต้อง');
+  const qRound = Math.round(qty * 1000) / 1000;
+  const code = cleanId_(item.code, 40).toUpperCase();
+  const calc = cleanId_(item.calc, 80);
+  const note = cleanId_(item.note, 200);
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const sess = readStkSess_(stkSessSheet_()).filter(function (s) { return s.id === sessionId; })[0];
+    if (!sess) throw new Error('ไม่พบรอบนับสต๊อก ' + sessionId);
+    if (sess.status === 'closed') throw new Error('รอบนับสต๊อกนี้ปิดแล้ว (เปิดรอบใหม่ก่อนบันทึก)');
+    const sh = stkCntSheet_(), rows = readStkCnt_(sh, sessionId);
+    let maxR = 0;
+    rows.forEach(function (r) { if (r.loc === loc && r.round > maxR) maxR = r.round; });
+    const round = maxR + 1, at = now_();
+    sh.appendRow([sessionId, loc, String(round), code, String(qRound), calc, by, at, note]);
+    return { round: round, rows: publicStkCnt_(readStkCnt_(sh, sessionId)) };
+  } finally {
+    lock.releaseLock();
+  }
 }

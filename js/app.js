@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261204-1231'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261205-0152'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -273,7 +273,7 @@ function render() {
     '<div class="top"><div class="brand">📍 H9 Part Location <span class="ver">v' + esc(APP_VERSION) + '</span></div>' +
       '<span class="chip net hidden" id="netChip"></span>' +
       '<button class="chip user" id="appUser" aria-label="ผู้ใช้งาน">👤 ' + esc(userName()) + '</button>' +
-      '<button class="chip menu-btn' + (/^(settings|kd|dash)$/.test(S.tab) ? ' on' : '') + '" id="appMenu" aria-label="เมนู">☰</button></div>' +
+      '<button class="chip menu-btn' + (/^(settings|kd|dash|stock)$/.test(S.tab) ? ' on' : '') + '" id="appMenu" aria-label="เมนู">☰</button></div>' +
     '<div class="tabs">' +
       '<button data-tab="search" class="' + (S.tab === 'search' ? 'active' : '') + '"><i>🔎</i>ค้นหา</button>' +
       '<button data-tab="pick" class="' + (S.tab === 'pick' ? 'active' : '') + '"><i>🧾</i>เบิก</button>' +
@@ -286,12 +286,12 @@ function render() {
   $('appMenu').onclick = openMainMenu;
   $('appUser').onclick = openUserMenu;
   updateNet();
-  if (S.tab === 'search') renderSearch(); else if (S.tab === 'check') renderCheck(); else if (S.tab === 'settings') renderSettings(); else if (S.tab === 'kd') renderKd(); else if (S.tab === 'pick') renderPick(); else if (S.tab === 'dash') renderDash(); else renderMap();
+  if (S.tab === 'search') renderSearch(); else if (S.tab === 'check') renderCheck(); else if (S.tab === 'settings') renderSettings(); else if (S.tab === 'kd') renderKd(); else if (S.tab === 'pick') renderPick(); else if (S.tab === 'dash') renderDash(); else if (S.tab === 'stock') renderStock(); else renderMap();
 }
 // ☰ เมนูรวม (เมนูเริ่มเยอะ — แถบล่างเหลือที่ใช้บ่อย)
 function openMainMenu() {
   var items = [['search', '🔎', 'ค้นหา'], ['pick', '🧾', 'เบิกพาร์ท'], ['check', '✅', 'ไล่เช็ค'], ['map', '🗂', 'ผัง'],
-    ['kd', '📊', 'Kingdee (ยอดคงคลัง)'], ['dash', '📈', 'Dashboard เวลาจัดพาร์ท'], ['settings', '⚙', 'ตั้งค่า (ใส่รหัส)'], ['qr', '🔗', 'QR ลิงก์เข้าแอป'], ['user', '👤', 'เปลี่ยนชื่อผู้ใช้ (' + userName() + ')']];
+    ['stock', '📦', 'นับสต๊อก'], ['kd', '📊', 'Kingdee (ยอดคงคลัง)'], ['dash', '📈', 'Dashboard เวลาจัดพาร์ท'], ['settings', '⚙', 'ตั้งค่า (ใส่รหัส)'], ['qr', '🔗', 'QR ลิงก์เข้าแอป'], ['user', '👤', 'เปลี่ยนชื่อผู้ใช้ (' + userName() + ')']];
   openModal('<h3>☰ เมนู</h3><div class="menu-list">' + items.map(function (m) {
     return '<button class="menu-it' + (S.tab === m[0] ? ' on' : '') + '" data-mm="' + m[0] + '"><span>' + m[1] + '</span>' + esc(m[2]) + '</button>';
   }).join('') + '</div><div class="small muted center">v' + esc(APP_VERSION) + '</div><div class="actions"><button class="btn" id="mmClose">ปิด</button></div>');
@@ -468,6 +468,7 @@ function setTab(t) {
   if (t === 'pick' && PK.src === 'job') loadJobs().then(function () { if (S.tab === 'pick') renderPick(); }, function () {});
   if (t === 'search') loadWhImg().then(function (w) { if (w && w.changed && S.tab === 'search') { w.changed = false; renderResults(); } }, function () {});
   if (t === 'pick') { loadWh().then(function () { if (S.tab === 'pick') renderPick(); }, function () { if (S.tab === 'pick') renderPick(); }); loadWhImg().catch(function () {}); }
+  if (t === 'stock') { loadStockSessions().then(function () { if (S.tab === 'stock') renderStock(); }, function () {}); if (STK.sid) syncStockCounts().catch(function () {}); }
 }
 
 function renderSearch() {
@@ -3087,6 +3088,435 @@ function pickCamStatus() {
     (next ? ' · ถัดไป: <b>' + esc(next.locs && next.locs[0] ? next.locs[0].loc : 'รอจัดพื้นที่') + '</b> × ' + esc(fmtQ(next.need)) : ' · 🎉 ครบแล้ว') + '</div>';
 }
 
+// ======================= 📦 นับสต๊อก (นับหลายเครื่องพร้อมกัน + นับซ้ำครั้งที่ 2, 3, 4 ยืนยัน) =======================
+var STK = jget('h9pl_stock') || { sid: '', cur: '', f: 'none', auto: false };
+var STK_SESS = jget('h9pl_stksess') || [];
+var STKQ = jget('h9pl_stockq') || [];
+var STKS = { loading: false, err: '', at: 0, busy: null, rows: {}, draft: null };
+function saveStk() { jset('h9pl_stock', STK); }
+function stkRowsOf(sid) {
+  if (!sid) return [];
+  if (!STKS.rows[sid]) STKS.rows[sid] = jget('h9pl_stkrows_' + sid) || [];
+  return STKS.rows[sid];
+}
+function setStkRows(sid, rows) {
+  STKS.rows[sid] = rows || [];
+  jset('h9pl_stkrows_' + sid, STKS.rows[sid]);
+}
+function stkCurSess() { return STK_SESS.filter(function (s) { return s.id === STK.sid; })[0] || null; }
+
+// ลำดับเดินนับแบบงูเลื้อยทีละล็อก (L1-L4 ล็อก 1→8 แล้ว L5-L8 ล็อก 8→1)
+function stkWalkOrder() {
+  var list = [], nb = Math.ceil(MAX_COL / RK_W);
+  function addBay(lvs, b) {
+    lvs.forEach(function (lv) {
+      for (var c = (b - 1) * RK_W + 1; c <= b * RK_W; c++) {
+        if (c > (LEVELS[lv] || 0)) continue;
+        list.push('H9-L' + lv + '-' + ('0' + c).slice(-2));
+      }
+    });
+  }
+  var front = LV_LIST.filter(function (l) { return l <= 4; }).slice().reverse();
+  var back = LV_LIST.filter(function (l) { return l >= 5; }).slice().reverse();
+  for (var b = 1; b <= nb; b++) addBay(front, b);
+  for (var b2 = nb; b2 >= 1; b2--) addBay(back, b2);
+  return list;
+}
+
+// รวมผลจากเซิร์ฟเวอร์ + คิวที่รอส่งในเครื่อง → แยกตาม Location พร้อมสถานะยืนยัน
+function stkByLoc() {
+  var sid = STK.sid, m = {};
+  ALL_LOCS.forEach(function (l) { m[l] = { rounds: [], status: 'none', latest: null }; });
+  if (!sid) return m;
+  var all = stkRowsOf(sid).slice();
+  STKQ.forEach(function (op) {
+    if (op.sid !== sid) return;
+    var loc = op.item.loc;
+    var maxR = 0;
+    all.forEach(function (r) { if (r.loc === loc && r.round > maxR) maxR = r.round; });
+    all.push({ loc: loc, round: maxR + 1, code: op.item.code, qty: op.item.qty, calc: op.item.calc, by: op.by, at: op.at, note: op.item.note, pending: true });
+  });
+  all.forEach(function (r) {
+    if (!m[r.loc]) m[r.loc] = { rounds: [], status: 'none', latest: null };
+    m[r.loc].rounds.push(r);
+  });
+  Object.keys(m).forEach(function (l) {
+    var rs = m[l].rounds.sort(function (a, b) { return a.round - b.round; });
+    if (!rs.length) return;
+    m[l].latest = rs[rs.length - 1];
+    if (rs.length === 1) m[l].status = 'one';
+    else {
+      var prev = rs[rs.length - 2], cur = rs[rs.length - 1];
+      m[l].status = Math.abs(Number(cur.qty) - Number(prev.qty)) < 1e-6 ? 'ok' : 'diff';
+    }
+  });
+  return m;
+}
+function stkStats(map) {
+  var s = { none: 0, one: 0, ok: 0, diff: 0, done: 0 };
+  ALL_LOCS.forEach(function (l) {
+    var st = (map[l] && map[l].status) || 'none';
+    s[st]++; if (st !== 'none') s.done++;
+  });
+  return s;
+}
+
+function loadStockSessions() {
+  if (!apiUrl()) return Promise.resolve(STK_SESS);
+  STKS.loading = true; STKS.err = '';
+  return api('getStockSessions').then(function (list) {
+    STKS.loading = false; STK_SESS = list || []; jset('h9pl_stksess', STK_SESS);
+    if (!STK.sid || !stkCurSess()) {
+      var open = STK_SESS.filter(function (s) { return s.status === 'open'; })[0] || STK_SESS[0];
+      if (open) { STK.sid = open.id; saveStk(); }
+    }
+    if (STK.sid) syncStockCounts().catch(function () {});
+    return STK_SESS;
+  }, function (e) {
+    STKS.loading = false; STKS.err = e.message || String(e);
+    return STK_SESS;
+  });
+}
+
+function syncStockCounts() {
+  var sid = STK.sid;
+  if (!sid || !apiUrl()) return Promise.resolve();
+  if (STKS.busy) return STKS.busy;
+  function next() {
+    var op = STKQ[0];
+    if (!op) return Promise.resolve();
+    return api('addStockCount', op.by, op.sid, op.item).then(function (res) {
+      STKQ.shift(); jset('h9pl_stockq', STKQ);
+      if (res && res.rows) setStkRows(op.sid, res.rows);
+      return next();
+    });
+  }
+  STKS.busy = next().then(function () { return api('getStockCounts', sid); }).then(function (rows) {
+    STKS.busy = null; STKS.err = ''; STKS.at = Date.now();
+    var before = JSON.stringify(stkRowsOf(sid));
+    setStkRows(sid, rows || []);
+    if (S.tab === 'stock' && before !== JSON.stringify(stkRowsOf(sid)) && $('modal').classList.contains('hidden')) renderStock();
+  }, function (e) {
+    STKS.busy = null;
+    if (S.tab === 'stock') { STKS.err = e.network ? '' : (e.message || String(e)); }
+  });
+  return STKS.busy;
+}
+setInterval(function () {
+  if (S.tab === 'stock' && !document.hidden && STK.sid && $('modal').classList.contains('hidden')) syncStockCounts().catch(function () {});
+}, 10000);
+
+function stkSaveCount(loc, qty, calc, note) {
+  if (!STK.sid) { toast('กรุณาสร้างหรือเลือกรอบนับสต๊อกก่อน', 2500); return; }
+  var sess = stkCurSess();
+  if (sess && sess.status === 'closed') { toast('รอบนับสต๊อกนี้ปิดแล้ว', 2500); return; }
+  var p = byLoc[loc];
+  var op = { sid: STK.sid, by: userName(), at: nowLocal(), item: { loc: loc, code: p ? p.code : '', qty: qty, calc: calc || '', note: note || '' } };
+  if (apiUrl()) {
+    STKQ.push(op); jset('h9pl_stockq', STKQ);
+    syncStockCounts().then(function () { if (S.tab === 'stock') renderStock(); }, function () {});
+  } else {
+    var rows = stkRowsOf(STK.sid).slice(), maxR = 0;
+    rows.forEach(function (r) { if (r.loc === loc && r.round > maxR) maxR = r.round; });
+    rows.push({ loc: loc, round: maxR + 1, code: op.item.code, qty: qty, calc: calc || '', by: userName(), at: op.at, note: note || '' });
+    setStkRows(STK.sid, rows);
+  }
+  beep(true);
+  if (STK.auto) {
+    var walk = stkWalkOrder(), idx = walk.indexOf(loc);
+    STK.cur = walk[(idx + 1) % walk.length];
+  }
+  STKS.draft = null;
+  saveStk(); renderStock();
+  toast('บันทึก ' + shortLoc(loc) + ' = ' + fmtQ(qty));
+}
+
+function openNewStockSession() {
+  openModal('<h3>➕ สร้างรอบนับสต๊อกใหม่</h3>' +
+    '<label class="small muted">ชื่อรอบนับสต๊อก *</label><input id="stkTitle" class="ed-note" type="text" maxlength="80" value="นับสต๊อก ' + esc(ddmm(todayYmd())) + '">' +
+    '<label class="small muted">หมายเหตุ (ถ้ามี)</label><input id="stkSNote" class="ed-note" type="text" maxlength="200" placeholder="เช่น นับประจำเดือน / ตรวจซ้ำ">' +
+    '<div class="small" style="margin-top:6px">ผู้สร้าง: <b>👤 ' + esc(userName()) + '</b></div>' +
+    '<div class="actions"><button class="btn" id="stkSNo">ยกเลิก</button><button class="btn primary" id="stkSOk">✅ สร้างรอบ</button></div>');
+  setTimeout(function () { if ($('stkTitle')) $('stkTitle').select(); }, 50);
+  $('stkSNo').onclick = closeModal;
+  $('stkSOk').onclick = function () {
+    var title = $('stkTitle').value.trim(), note = $('stkSNote').value.trim();
+    if (!title) { toast('กรุณาใส่ชื่อรอบนับสต๊อก'); return; }
+    if (!apiUrl()) {
+      var id = 'LOCAL-' + Date.now();
+      STK_SESS.unshift({ id: id, title: title, status: 'open', by: userName(), at: nowLocal(), note: note });
+      jset('h9pl_stksess', STK_SESS); STK.sid = id; saveStk(); closeModal(); renderStock(); return;
+    }
+    $('stkSOk').disabled = true; $('stkSOk').textContent = 'กำลังสร้าง…';
+    api('createStockSession', userName(), title, note).then(function (res) {
+      STK_SESS = res.sessions || STK_SESS; jset('h9pl_stksess', STK_SESS);
+      if (res.session) STK.sid = res.session.id;
+      saveStk(); closeModal(); syncStockCounts().then(renderStock, renderStock);
+    }, function (e) { $('stkSOk').disabled = false; $('stkSOk').textContent = '✅ สร้างรอบ'; toast(e.message, 3500); });
+  };
+}
+
+function stkRackHtml(map) {
+  return rackFramed(function (lv, c, loc) {
+    var st = (map[loc] && map[loc].status) || 'none';
+    var cls = st === 'ok' ? 'stk-ok' : st === 'diff' ? 'stk-diff' : st === 'one' ? 'stk-one' : '';
+    return { cls: cls + (STK.cur === loc ? ' on' : ''), attr: ' data-stk="' + esc(loc) + '"' };
+  }, { cls: 'ck', clickable: true });
+}
+
+function stkScan(text) {
+  var t = String(text || '').trim(); if (!t) return 'err';
+  var nl = normLoc(t);
+  if (nl && ALL_LOCS.indexOf(nl) >= 0) {
+    STK.cur = nl; STKS.draft = null; saveStk(); beep(true);
+    if (S.tab === 'stock' && $('modal').classList.contains('hidden')) renderStock();
+    return 'ok';
+  }
+  var wq = parseWarehouseQr(t);
+  var r = resolveScan(wq ? wq.code : t);
+  if (!r || !r.parts.length) {
+    beep(false); toast('ไม่พบรหัสนี้ในระบบ: ' + t, 3000);
+    return 'err';
+  }
+  var p = r.parts.filter(function (x) { return x.loc === STK.cur; })[0] || r.parts.filter(function (x) { return x.loc; })[0] || r.parts[0];
+  if (!p.loc) { beep(false); toast(p.code + ' ยังรอจัดพื้นที่ (ไม่มีช่อง)', 3000); return 'err'; }
+  if (r.parts.filter(function (x) { return x.loc; }).length > 1 && p.loc !== STK.cur) {
+    toast('พบ ' + p.code + ' อยู่หลายช่อง — เปิด ' + shortLoc(p.loc), 2500);
+  }
+  var sameSlot = STK.cur === p.loc;
+  STK.cur = p.loc; saveStk();
+  if (wq && wq.qty && !isNaN(Number(wq.qty))) {
+    var addQ = Number(wq.qty);
+    var curQ = sameSlot && STKS.draft && STKS.draft.loc === p.loc ? Number(STKS.draft.qty || 0) : 0;
+    var newQ = Math.round((curQ + addQ) * 1000) / 1000;
+    var calc = (sameSlot && STKS.draft && STKS.draft.calc ? STKS.draft.calc + '+' : '') + wq.qty;
+    STKS.draft = { loc: p.loc, qty: String(newQ), calc: calc };
+    toast('+' + wq.qty + ' จากป้ายกล่อง → รวม ' + fmtQ(newQ));
+  } else if (!sameSlot) {
+    STKS.draft = null;
+  }
+  beep(true);
+  if (S.tab === 'stock' && $('modal').classList.contains('hidden')) renderStock();
+  return 'ok';
+}
+
+function exportStockXlsx() {
+  var sess = stkCurSess(), map = stkByLoc();
+  var maxR = 2;
+  ALL_LOCS.forEach(function (l) { if (map[l] && map[l].rounds.length > maxR) maxR = map[l].rounds.length; });
+  var h1 = ['Location', 'ชั้น', 'ช่อง', 'Line', 'รหัส Part', 'Spec', 'ชื่อ Part', 'จำนวนครั้งที่นับ', 'ยอดล่าสุด', 'สถานะยืนยัน'];
+  for (var i = 1; i <= maxR; i++) h1.push('ครั้งที่ ' + i);
+  h1.push('ผู้นับล่าสุด', 'เวลาล่าสุด');
+  var s1 = [h1];
+  ALL_LOCS.forEach(function (l) {
+    var p = byLoc[l], info = map[l] || { rounds: [], status: 'none', latest: null }, rs = info.rounds;
+    var stTxt = info.status === 'ok' ? 'ยืนยันตรงกัน' : info.status === 'diff' ? 'ยอดไม่ตรง' : info.status === 'one' ? 'นับ 1 ครั้ง' : 'ยังไม่นับ';
+    var m = l.match(/^H9-L(\d+)-(\d+)$/);
+    var row = [l, m ? 'L' + m[1] : '', m ? m[2] : '', p ? p.line : '', p ? p.code : '', p ? p.spec : '', p ? p.name : '(ช่องว่าง)',
+      rs.length, info.latest ? info.latest.qty : '', stTxt];
+    for (var k = 0; k < maxR; k++) row.push(rs[k] ? rs[k].qty : '');
+    row.push(info.latest ? info.latest.by : '', info.latest ? String(info.latest.at).replace('T', ' ') : '');
+    s1.push(row);
+  });
+  var s2 = [['รอบนับ', 'Location', 'ครั้งที่', 'รหัส Part', 'ชื่อ Part', 'จำนวน', 'สูตรคำนวณ', 'ผู้นับ', 'เวลา', 'หมายเหตุ']];
+  var allR = [];
+  ALL_LOCS.forEach(function (l) { (map[l] ? map[l].rounds : []).forEach(function (r) { allR.push(r); }); });
+  allR.sort(function (a, b) { return a.at < b.at ? -1 : a.at > b.at ? 1 : a.round - b.round; });
+  allR.forEach(function (r) {
+    var p = byLoc[r.loc];
+    s2.push([sess ? sess.title : STK.sid, r.loc, r.round, r.code || (p ? p.code : ''), p ? p.name : '', r.qty, r.calc || '', r.by, String(r.at).replace('T', ' '), r.note || '']);
+  });
+  var fn = 'H9-stock-count-' + (sess ? sess.id : todayYmd()) + '.xlsx';
+  downloadBlob(fn, xlsxBlob([
+    { name: 'สรุปรายช่อง', rows: s1, widths: [11, 5, 5, 6, 16, 16, 26, 10, 12, 14] },
+    { name: 'ประวัติการนับทั้งหมด', rows: s2, widths: [18, 11, 7, 16, 24, 10, 14, 14, 18, 20] }
+  ]));
+}
+
+function renderStock() {
+  var sess = stkCurSess();
+  if (!STK.cur || ALL_LOCS.indexOf(STK.cur) < 0) STK.cur = ALL_LOCS[0];
+  var map = stkByLoc(), st = stkStats(map), N = ALL_LOCS.length || 1, pct = Math.round(st.done * 100 / N);
+  var qCount = STKQ.filter(function (x) { return x.sid === STK.sid; }).length;
+  var f = STK.f || 'none';
+  var list = ALL_LOCS.filter(function (l) {
+    var s = (map[l] && map[l].status) || 'none';
+    return f === 'all' || s === f;
+  });
+
+  var sessBar = '<div class="stk-sess">' +
+    (STK_SESS.length
+      ? '<select id="stkSessSel">' + STK_SESS.map(function (s) {
+          return '<option value="' + esc(s.id) + '"' + (s.id === STK.sid ? ' selected' : '') + '>' +
+            (s.status === 'closed' ? '🔒 ' : '📋 ') + esc(s.title) + ' (' + esc(s.id) + ')</option>';
+        }).join('') + '</select>'
+      : '<span class="small muted" style="flex:1">ยังไม่มีรอบนับสต๊อก</span>') +
+    '<button class="btn sm primary" id="stkNewS">➕ รอบใหม่</button>' +
+    '<button class="btn sm" id="stkSync" aria-label="ซิงค์">🔄</button>' +
+    (sess ? '<button class="btn sm" id="stkToggleS">' + (sess.status === 'closed' ? '🔓 เปิดรอบ' : '🔒 ปิดรอบ') + '</button>' : '') +
+  '</div>';
+
+  if (!sess) {
+    $('main').innerHTML = '<div class="set-head"><b>📦 นับสต๊อก</b></div>' + sessBar +
+      '<div class="msg idle">กด <b>➕ รอบใหม่</b> เพื่อเปิดรอบนับสต๊อก (นับหลายเครื่องพร้อมกันได้ และนับซ้ำครั้งที่ 2, 3, 4 เพื่อยืนยันได้)</div>';
+    $('stkNewS').onclick = openNewStockSession;
+    $('stkSync').onclick = function () { loadStockSessions().then(renderStock); };
+    return;
+  }
+
+  var cur = STK.cur, p = byLoc[cur], info = map[cur] || { rounds: [], status: 'none', latest: null };
+  var rounds = info.rounds, nextRound = rounds.length + 1, closed = sess.status === 'closed';
+  var draft = STKS.draft && STKS.draft.loc === cur ? STKS.draft : null;
+
+  var verdictHtml = '';
+  if (info.status === 'ok') verdictHtml = '<div class="stk-verdict ok">✅ ยอดตรงกัน (ครั้งที่ ' + (rounds.length - 1) + ' และครั้งที่ ' + rounds.length + ' = <b>' + fmtQ(info.latest.qty) + '</b>)</div>';
+  else if (info.status === 'diff') verdictHtml = '<div class="stk-verdict diff">⚠️ ยอดไม่ตรง (ครั้งที่ ' + (rounds.length - 1) + ': <b>' + fmtQ(rounds[rounds.length - 2].qty) + '</b> ≠ ครั้งที่ ' + rounds.length + ': <b>' + fmtQ(info.latest.qty) + '</b>) — นับครั้งที่ ' + nextRound + ' เพื่อยืนยัน</div>';
+  else if (info.status === 'one') verdictHtml = '<div class="stk-verdict one">1️⃣ นับแล้ว 1 ครั้ง (<b>' + fmtQ(info.latest.qty) + '</b>) — สามารถนับครั้งที่ 2 เพื่อยืนยัน</div>';
+
+  var roundsHtml = rounds.length ? '<div class="stk-rounds">' + rounds.map(function (r) {
+    return '<div class="stk-r"><span class="stk-rn">ครั้งที่ ' + r.round + '</span>' +
+      '<span class="stk-rq">' + fmtQ(r.qty) + '</span>' +
+      (r.calc ? '<span class="small muted">(' + esc(r.calc) + ')</span>' : '') +
+      (r.note ? '<span class="small muted">· ' + esc(r.note) + '</span>' : '') +
+      '<span class="stk-rm">👤 ' + esc(r.by) + (r.pending ? ' ⏳' : '') + '<br>' + esc(String(r.at).slice(11, 16)) + '</span></div>';
+  }).join('') + '</div>' : '';
+
+  var cardHtml = '<div class="stk-card">' +
+    '<div class="stk-nav">' +
+      '<button class="btn sm" id="stkPrev">◀ ก่อนหน้า</button>' +
+      '<div class="stk-loc ' + (p ? lnCls(p) : '') + '">' + esc(shortLoc(cur)) + '</div>' +
+      '<button class="btn sm" id="stkNext">ถัดไป ▶</button>' +
+    '</div>' +
+    '<div class="stk-part">' + (p
+      ? '<div><b>' + esc(p.code) + '</b>' + (p.spec ? ' <span class="muted">(' + esc(p.spec) + ')</span>' : '') + ' · <span class="tag ' + lnCls(p) + '">Line ' + esc(p.line) + '</span></div><div class="small">' + esc(p.name) + '</div>'
+      : '<div class="muted">⬜ ช่องว่างในระบบ (ไม่มี Part ผูกไว้)</div>') +
+    '</div>' +
+    verdictHtml + roundsHtml +
+    (closed
+      ? '<div class="msg warn small">🔒 รอบนับสต๊อกนี้ปิดแล้ว — กด <b>🔓 เปิดรอบ</b> ด้านบนหากต้องการนับเพิ่ม</div>'
+      : '<div class="small"><b>📝 บันทึกการนับ ครั้งที่ ' + nextRound + '</b></div>' +
+        '<div class="stk-inrow">' +
+          '<input id="stkQty" class="stk-qty" type="number" inputmode="decimal" min="0" step="any" placeholder="0" value="' + esc(draft ? draft.qty : '') + '">' +
+          '<button type="button" class="stk-zero" id="stkZero">0 (หมด)</button>' +
+        '</div>' +
+        '<div class="stk-calc">' +
+          '<input id="stkBox" type="number" inputmode="numeric" min="0" placeholder="กล่อง">' +
+          '<span>×</span>' +
+          '<input id="stkPer" type="number" inputmode="decimal" min="0" placeholder="ชิ้น/กล่อง">' +
+          '<span>+</span>' +
+          '<input id="stkRem" type="number" inputmode="decimal" min="0" placeholder="เศษ">' +
+        '</div>' +
+        '<input id="stkNote" class="ed-note" type="text" maxlength="200" placeholder="หมายเหตุ (ถ้ามี)" value="' + esc(draft && draft.calc ? draft.calc : '') + '">' +
+        '<div class="actions"><button class="btn primary" id="stkSave">💾 บันทึกครั้งที่ ' + nextRound + '</button></div>' +
+        '<label class="stk-auto"><input type="checkbox" id="stkAuto"' + (STK.auto ? ' checked' : '') + '> บันทึกแล้วไปช่องถัดไปอัตโนมัติ</label>') +
+  '</div>';
+
+  $('main').innerHTML =
+    '<div class="set-head"><b>📦 นับสต๊อก</b>' +
+      (qCount ? '<span class="chip net">⏳ รอส่ง ' + qCount + '</span>' : (STKS.at ? '<span class="small muted">ซิงค์ ' + fmtTime(STKS.at).slice(-5) + '</span>' : '')) +
+    '</div>' +
+    sessBar +
+    (STKS.err ? '<div class="msg err small">' + esc(STKS.err) + '</div>' : '') +
+    '<div class="ck-prog"><div class="ck-bar">' +
+      '<i class="ok" style="width:' + (st.ok * 100 / N) + '%"></i>' +
+      '<i class="one" style="width:' + (st.one * 100 / N) + '%"></i>' +
+      '<i class="ng" style="width:' + (st.diff * 100 / N) + '%"></i>' +
+    '</div><div class="ck-nums"><span>นับแล้ว <b>' + st.done + '</b>/' + ALL_LOCS.length + ' (' + pct + '%)</span>' +
+      '<span>✅ ' + st.ok + '</span><span>1️⃣ ' + st.one + '</span><span>⚠️ ' + st.diff + '</span><span>⬜ ' + st.none + '</span></div></div>' +
+    '<div class="search ck-search"><div class="search-wrap"><input id="stkq" type="text" enterkeyhint="go" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="สแกน Part / พิมพ์ช่อง เช่น L3-05"></div>' +
+      '<button class="scan-btn" id="stkCam">📷 สแกน</button></div>' +
+    '<div class="np-sug ck-sug" id="stkSug"></div>' +
+    cardHtml +
+    '<div class="legend"><span><i style="background:var(--green)"></i>ตรงกัน (≥2 ครั้ง)</span><span><i style="background:var(--blue)"></i>นับ 1 ครั้ง</span>' +
+      '<span><i style="background:var(--red)"></i>ยอดไม่ตรง</span><span><i style="background:var(--line)"></i>ยังไม่นับ</span></div>' +
+    stkRackHtml(map) +
+    '<div class="filters">' +
+      '<button class="fchip' + (f === 'none' ? ' active' : '') + '" data-stkf="none">⬜ ยังไม่นับ ' + st.none + '</button>' +
+      '<button class="fchip' + (f === 'diff' ? ' active' : '') + '" data-stkf="diff">⚠️ ยอดไม่ตรง ' + st.diff + '</button>' +
+      '<button class="fchip' + (f === 'one' ? ' active' : '') + '" data-stkf="one">1️⃣ นับ 1 ครั้ง ' + st.one + '</button>' +
+      '<button class="fchip' + (f === 'ok' ? ' active' : '') + '" data-stkf="ok">✅ ยืนยันแล้ว ' + st.ok + '</button>' +
+      '<button class="fchip' + (f === 'all' ? ' active' : '') + '" data-stkf="all">ทั้งหมด</button>' +
+    '</div>' +
+    '<div id="stkList">' + (list.length ? list.slice(0, 150).map(function (l) {
+      var lp = byLoc[l], li = map[l] || { rounds: [], status: 'none', latest: null };
+      return '<button class="stk-row ' + li.status + '" data-stkrow="' + esc(l) + '">' +
+        '<div class="l">' + esc(shortLoc(l)) + '</div>' +
+        '<div class="m">' + (lp ? '<b>' + esc(lp.code) + '</b> <span class="small muted">' + esc(lp.name) + '</span>' : '<span class="muted">ช่องว่าง</span>') + '</div>' +
+        '<div class="r">' + (li.latest ? '<b>' + fmtQ(li.latest.qty) + '</b><div class="small muted">นับ ' + li.rounds.length + ' ครั้ง</div>' : '<span class="small muted">—</span>') + '</div></button>';
+    }).join('') : '<div class="msg idle">ไม่มีรายการ</div>') +
+      (list.length > 150 ? '<div class="count">แสดง 150 รายการแรก จาก ' + list.length + '</div>' : '') + '</div>' +
+    '<div class="actions"><button class="btn primary" id="stkXlsx">⬇️ Export Excel</button></div>';
+
+  if ($('stkSessSel')) $('stkSessSel').onchange = function () { STK.sid = this.value; STKS.draft = null; saveStk(); syncStockCounts().then(renderStock, renderStock); renderStock(); };
+  $('stkNewS').onclick = openNewStockSession;
+  $('stkSync').onclick = function () { loadStockSessions().then(function () { return syncStockCounts(); }).then(renderStock, renderStock); };
+  if ($('stkToggleS')) $('stkToggleS').onclick = function () {
+    var act = sess.status === 'closed' ? 'reopenStockSession' : 'closeStockSession';
+    if (!confirm((sess.status === 'closed' ? 'เปิดรอบ "' : 'ปิดรอบ "') + sess.title + '"?')) return;
+    if (!apiUrl()) { sess.status = sess.status === 'closed' ? 'open' : 'closed'; jset('h9pl_stksess', STK_SESS); renderStock(); return; }
+    api(act, userName(), sess.id).then(function (list) { STK_SESS = list || STK_SESS; jset('h9pl_stksess', STK_SESS); renderStock(); }, function (e) { toast(e.message, 3500); });
+  };
+
+  var walk = stkWalkOrder(), wi = walk.indexOf(cur);
+  $('stkPrev').onclick = function () { STK.cur = walk[(wi - 1 + walk.length) % walk.length]; STKS.draft = null; saveStk(); renderStock(); };
+  $('stkNext').onclick = function () { STK.cur = walk[(wi + 1) % walk.length]; STKS.draft = null; saveStk(); renderStock(); };
+
+  if (!closed) {
+    var calcFormula = '';
+    function recalc() {
+      var bx = Number($('stkBox').value), pr = Number($('stkPer').value), rm = Number($('stkRem').value);
+      if (!bx && !pr && !rm) return;
+      var tot = (bx || 0) * (pr || 0) + (rm || 0);
+      $('stkQty').value = Math.round(tot * 1000) / 1000;
+      calcFormula = (bx && pr ? bx + '×' + pr : '') + (rm ? (bx && pr ? '+' : '') + rm : '');
+    }
+    ['stkBox', 'stkPer', 'stkRem'].forEach(function (id) { $(id).oninput = recalc; });
+    $('stkZero').onclick = function () { $('stkQty').value = '0'; $('stkBox').value = $('stkPer').value = $('stkRem').value = ''; calcFormula = ''; };
+    $('stkAuto').onchange = function () { STK.auto = this.checked; saveStk(); };
+    $('stkSave').onclick = function () {
+      var raw = $('stkQty').value.trim();
+      if (raw === '' || isNaN(Number(raw)) || Number(raw) < 0) { toast('กรุณาใส่จำนวนที่นับได้', 2500); $('stkQty').focus(); return; }
+      stkSaveCount(cur, Number(raw), calcFormula || (draft && draft.calc) || '', $('stkNote').value.trim());
+    };
+    $('stkQty').onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); $('stkSave').click(); } };
+  }
+
+  var sq = $('stkq');
+  sq.onkeydown = function (e) {
+    if (e.key !== 'Enter') return;
+    e.preventDefault(); var v = sq.value.trim(); if (!v) return;
+    sq.value = ''; $('stkSug').innerHTML = ''; stkScan(v);
+  };
+  sq.oninput = function () {
+    var v = sq.value, box = $('stkSug'), html = '';
+    var locs = suggestLocs(v);
+    if (locs.length && /^\s*(H9-?)?L\d/i.test(v)) {
+      html = locs.map(function (l) { var o = byLoc[l]; return '<button type="button" class="sug" data-stks="' + l + '"><b>' + esc(shortLoc(l)) + '</b> ' + (o ? '<span class="small muted">' + esc(o.code) + ' · ' + esc(o.name) + '</span>' : '<span class="small">⬜ ว่าง</span>') + '</button>'; }).join('');
+    } else {
+      html = suggestCheckParts(v).filter(function (r) { return r.p && r.p.loc; }).map(function (r) {
+        return '<button type="button" class="sug" data-stks="' + esc(r.p.loc) + '"><b>' + esc(shortLoc(r.p.loc)) + '</b> · ' + esc(r.code) + '<div class="small muted">' + esc(r.name) + '</div></button>';
+      }).join('');
+    }
+    box.innerHTML = html;
+    Array.prototype.forEach.call(box.querySelectorAll('[data-stks]'), function (b) {
+      b.onclick = function () { box.innerHTML = ''; sq.value = ''; stkScan(b.getAttribute('data-stks')); };
+    });
+  };
+  $('stkCam').onclick = function () {
+    openCameraScanner(function (txt) { stkScan(txt); }, { title: 'สแกนช่อง / ป้าย Part เพื่อนับสต๊อก' });
+  };
+  Array.prototype.forEach.call(document.querySelectorAll('[data-stk]'), function (b) {
+    b.onclick = function () { STK.cur = b.getAttribute('data-stk'); STKS.draft = null; saveStk(); renderStock(); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-stkrow]'), function (b) {
+    b.onclick = function () { STK.cur = b.getAttribute('data-stkrow'); STKS.draft = null; saveStk(); renderStock(); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-stkf]'), function (b) {
+    b.onclick = function () { STK.f = b.getAttribute('data-stkf'); saveStk(); renderStock(); };
+  });
+  $('stkXlsx').onclick = exportStockXlsx;
+}
+
 function downloadCsv(name, rows) {
   var csv = '\ufeff' + rows.map(function (r) { return r.map(function (v) { v = String(v == null ? '' : v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(','); }).join('\r\n');
   var a = document.createElement('a');
@@ -3104,7 +3534,7 @@ window.addEventListener('hashchange', function () {
 });
 document.addEventListener('visibilitychange', function () { if (!document.hidden) { checkUpdate(); syncAssignments().catch(function () {}); } });
 syncAssignments(true).catch(function () { /* ออฟไลน์ → ใช้ข้อมูลที่เก็บในเครื่อง */ });
-window.addEventListener('online', function () { updateNet(); if (PKQ.length) syncPicks().catch(function () {}); syncAssignments(true).catch(function () {}); if (S.tab === 'settings' && $('modal').classList.contains('hidden')) renderSettings(); });
+window.addEventListener('online', function () { updateNet(); if (PKQ.length) syncPicks().catch(function () {}); if (STKQ.length) syncStockCounts().catch(function () {}); syncAssignments(true).catch(function () {}); if (S.tab === 'settings' && $('modal').classList.contains('hidden')) renderSettings(); });
 window.addEventListener('offline', function () { updateNet(); if (S.tab === 'settings' && $('modal').classList.contains('hidden')) renderSettings(); });
 // Service Worker: เก็บไฟล์แอปไว้ในเครื่อง → เปิดแอปได้แม้ไม่มีเน็ต (ต้องเปิดผ่าน https หรือ localhost)
 if ('serviceWorker' in navigator && /^(https:|http:\/\/localhost)/.test(location.href)) {

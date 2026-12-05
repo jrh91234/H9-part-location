@@ -470,3 +470,39 @@ a.btn { text-decoration: none; color: inherit; display: block; }
 .d-imgs { display: flex; gap: 8px; overflow-x: auto; margin: 10px 0; align-items: flex-start; justify-content: center; flex-wrap: wrap; }
 .d-imgs .d-img { margin: 0; }
 .d-imgs .d-img.sm .d-img-i { max-height: 120px; }
+
+/* 📦 นับสต๊อก */
+.stk-sess { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; margin-bottom: 10px; }
+.stk-sess select { flex: 1; min-width: 160px; font: inherit; font-weight: 600; padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); }
+.rc.stk-one { background: var(--blue); }
+.rc.stk-ok { background: var(--green); }
+.rc.stk-diff { background: var(--red); }
+.ck-bar i.one { background: var(--blue); }
+.stk-card { background: var(--card); border: 2px solid var(--blue); border-radius: 14px; padding: 12px; margin-bottom: 12px; }
+.stk-nav { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.stk-loc { font-size: 24px; font-weight: 800; color: var(--blue); background: var(--blue-soft); border-radius: 10px; padding: 2px 12px; border-left: 6px solid var(--line); }
+.stk-loc.ln4 { border-left-color: var(--l4); } .stk-loc.ln5 { border-left-color: var(--l5); } .stk-loc.ln1 { border-left-color: var(--l1); }
+.stk-part { background: var(--bg); border-radius: 10px; padding: 8px 10px; margin-bottom: 10px; overflow-wrap: anywhere; }
+.stk-rounds { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+.stk-r { display: flex; align-items: center; gap: 8px; background: var(--bg); border-radius: 8px; padding: 6px 10px; font-size: 14px; }
+.stk-rn { flex: none; font-weight: 700; color: var(--blue); background: var(--blue-soft); border-radius: 6px; padding: 2px 7px; font-size: 12px; }
+.stk-rq { font-weight: 800; font-size: 17px; }
+.stk-rm { margin-left: auto; text-align: right; font-size: 12px; color: var(--muted); }
+.stk-verdict { border-radius: 10px; padding: 8px 10px; font-size: 14px; font-weight: 600; margin-bottom: 10px; }
+.stk-verdict.ok { background: var(--green-soft); color: var(--green); }
+.stk-verdict.diff { background: var(--red-soft); color: var(--red); }
+.stk-verdict.one { background: var(--blue-soft); color: var(--blue); }
+.stk-inrow { display: flex; gap: 8px; align-items: stretch; margin: 6px 0; }
+.stk-qty { flex: 1; min-width: 0; font-size: 26px; font-weight: 800; text-align: center; padding: 10px; border: 2px solid var(--blue); border-radius: 12px; background: var(--card); color: var(--ink); }
+.stk-zero { flex: none; padding: 0 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); font: inherit; font-weight: 700; color: var(--muted); cursor: pointer; }
+.stk-calc { display: grid; grid-template-columns: 1fr auto 1fr auto 1fr; gap: 6px; align-items: center; background: var(--bg); border-radius: 10px; padding: 8px; margin: 6px 0; }
+.stk-calc input { width: 100%; min-width: 0; font: inherit; font-size: 16px; font-weight: 700; text-align: center; padding: 6px 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); }
+.stk-calc span { font-weight: 700; color: var(--muted); text-align: center; }
+.stk-auto { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); margin-top: 8px; }
+.stk-row { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; background: var(--card); border: 1px solid var(--line); border-left: 5px solid var(--line); border-radius: 12px; padding: 8px 10px; margin-bottom: 6px; color: var(--ink); font: inherit; cursor: pointer; }
+.stk-row.one { border-left-color: var(--blue); }
+.stk-row.ok { border-left-color: var(--green); }
+.stk-row.diff { border-left-color: var(--red); }
+.stk-row .l { flex: none; font-weight: 800; min-width: 54px; color: var(--blue); }
+.stk-row .m { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.stk-row .r { flex: none; text-align: right; }
