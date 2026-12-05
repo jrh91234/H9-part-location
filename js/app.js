@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261205-0429'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261205-0432'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3153,6 +3153,47 @@ function stkByLoc() {
   });
   return m;
 }
+// ⬇️ Export ผลนับสต๊อกของรอบที่เลือก → Excel 3 ชีท: รายช่อง (ยอดสรุป) · ทุกครั้งที่นับ · สรุป
+function stkSplitCalc(calc) {
+  var m = String(calc || '').replace(/\s/g, '').match(/^(\d+(?:\.\d+)?)[×x\*](\d+(?:\.\d+)?)(?:\+(\d+(?:\.\d+)?))?$/i);
+  return m ? { boxes: +m[1], per: +m[2], rem: m[3] ? +m[3] : '' } : { boxes: '', per: '', rem: '' };
+}
+function kdH9Qty(code) {
+  var rows = KD && KD.rows && KD.rows[code]; if (!rows) return '';
+  var t = 0; rows.forEach(function (r) { if (r[3] === KD_H9_WH && kdUsable(r)) t += Number(r[1]) || 0; }); return t;
+}
+function exportStockXlsx() {
+  var sess = stkCurSess(); if (!sess) { toast('เลือกรอบนับสต๊อกก่อน'); return; }
+  var map = stkByLoc(), st = stkStats(map), haveKd = KD && KD.rows && Object.keys(KD.rows).length > 0;
+  var stLbl = { none: 'ยังไม่นับ', one: 'นับ 1 ครั้ง', ok: 'ยืนยันแล้ว (ตรงกัน)', diff: 'ยอดไม่ตรงกัน — ต้องนับซ้ำ' };
+  var maxR = 2; ALL_LOCS.forEach(function (l) { if (map[l] && map[l].rounds.length > maxR) maxR = map[l].rounds.length; });
+  var rCols = []; for (var ri = 1; ri <= maxR; ri++) rCols.push('ครั้งที่ ' + ri);
+  var s1 = [['Location', 'ชั้น', 'ช่อง', 'ล็อก', 'รหัส Part', 'Specification', 'ชื่อ', 'Line', 'สถานะ', 'ยอดนับ (ล่าสุด)', 'กล่อง', 'Packing std (ชิ้น/กล่อง)', 'เศษ', 'วิธีคำนวณ', 'จำนวนครั้งที่นับ'].concat(rCols).concat(['คนนับล่าสุด', 'เวลานับล่าสุด'])
+    .concat(haveKd ? ['ยอด Kingdee (H9)', 'ส่วนต่าง (นับ − Kingdee)'] : []).concat(['หมายเหตุ', 'มีรูป'])];
+  ALL_LOCS.forEach(function (l) {
+    var m = l.match(/L(\d+)-(\d+)/), lv = +m[1], col = +m[2], p = byLoc[l], info = map[l] || { rounds: [], status: 'none' }, la = info.latest, c = stkSplitCalc(la && la.calc);
+    var code = (la && la.code) || (p ? p.code : ''), kq = haveKd && code ? kdH9Qty(code) : '';
+    s1.push([l, lv, col, bayOf(col), code, p ? p.spec || '' : '', p ? p.name : '', p ? 'Line ' + p.line : '', stLbl[info.status] || info.status,
+      la ? Number(la.qty) : '', c.boxes, c.per, c.rem, la ? la.calc || '' : '', info.rounds.length].concat(rCols.map(function (_, k) { return info.rounds[k] ? Number(info.rounds[k].qty) : ''; }))
+      .concat([la ? la.by : '', la ? String(la.at).replace('T', ' ').slice(0, 16) : ''])
+      .concat(haveKd ? [kq, la && kq !== '' ? Number(la.qty) - kq : ''] : [])
+      .concat([la ? la.note || '' : '', info.rounds.some(function (r) { return r.photo; }) ? 'มี' : '']));
+  });
+  var s2 = [['Location', 'ครั้งที่', 'รหัส Part', 'Specification', 'ยอดนับ', 'กล่อง', 'Packing std (ชิ้น/กล่อง)', 'เศษ', 'วิธีคำนวณ', 'คนนับ', 'เวลา', 'หมายเหตุ', 'รูป', 'สถานะส่ง']];
+  stkRowsOf(STK.sid).concat(STKQ.filter(function (op) { return op.sid === STK.sid; }).map(function (op) { return { loc: op.item.loc, round: '', code: op.item.code, qty: op.item.qty, calc: op.item.calc, by: op.by, at: op.at, note: op.item.note, photo: (op.item.photos || []).length, pending: 1 }; }))
+    .slice().sort(function (a, b) { return a.loc.localeCompare(b.loc) || (a.round || 99) - (b.round || 99); })
+    .forEach(function (r) { var c = stkSplitCalc(r.calc), p = byLoc[r.loc]; s2.push([r.loc, r.round || '(รอส่ง)', r.code, p ? p.spec || '' : '', Number(r.qty), c.boxes, c.per, c.rem, r.calc || '', r.by, String(r.at).replace('T', ' ').slice(0, 16), r.note || '', r.photo ? r.photo + ' รูป' : '', r.pending ? 'รอส่ง' : '']); });
+  var people = {}; stkRowsOf(STK.sid).forEach(function (r) { people[r.by] = (people[r.by] || 0) + 1; });
+  var s3 = [['หัวข้อ', 'ค่า'], ['รอบนับ', sess.title + ' (' + sess.id + ')'], ['สถานะรอบ', sess.status === 'closed' ? 'ปิดแล้ว' : 'เปิดอยู่'], ['ช่องทั้งหมด', ALL_LOCS.length],
+    ['นับแล้ว', st.done], ['ยืนยันแล้ว (ตรงกัน)', st.ok], ['นับ 1 ครั้ง', st.one], ['ยอดไม่ตรงกัน', st.diff], ['ยังไม่นับ', st.none]]
+    .concat(Object.keys(people).map(function (k) { return ['จำนวนครั้งที่นับ · ' + k, people[k]]; }))
+    .concat([['Export เมื่อ', nowLocal().replace('T', ' ').slice(0, 16)], ['Export โดย', userName()], ['ยอด Kingdee', haveKd ? 'ณ ' + (KD.snap || '-') + ' (คลัง ' + KD_H9_WH + ')' : 'ไม่ได้โหลด']]);
+  downloadBlob('H9-stockcount-' + sess.id + '-' + nowLocal().slice(0, 10) + '.xlsx', xlsxBlob([
+    { name: 'รายช่อง', rows: s1, widths: [12, 6, 6, 6, 14, 16, 30, 8, 22, 12, 8, 12, 8, 14, 10].concat(rCols.map(function () { return 9; })).concat([12, 16]).concat(haveKd ? [14, 14] : []).concat([20, 7]) },
+    { name: 'ทุกครั้งที่นับ', rows: s2, widths: [12, 8, 14, 16, 10, 8, 12, 8, 14, 12, 16, 20, 8, 9] },
+    { name: 'สรุป', rows: s3, widths: [28, 40] }]));
+  toast('ดาวน์โหลด Excel แล้ว');
+}
 function stkStats(map) {
   var s = { none: 0, one: 0, ok: 0, diff: 0, done: 0 };
   ALL_LOCS.forEach(function (l) {
@@ -3346,38 +3387,6 @@ function stkScan(text) {
   return 'ok';
 }
 
-function exportStockXlsx() {
-  var sess = stkCurSess(), map = stkByLoc();
-  var maxR = 2;
-  ALL_LOCS.forEach(function (l) { if (map[l] && map[l].rounds.length > maxR) maxR = map[l].rounds.length; });
-  var h1 = ['Location', 'ชั้น', 'ช่อง', 'Line', 'รหัส Part', 'Spec', 'ชื่อ Part', 'จำนวนครั้งที่นับ', 'ยอดล่าสุด', 'สถานะยืนยัน'];
-  for (var i = 1; i <= maxR; i++) h1.push('ครั้งที่ ' + i);
-  h1.push('ผู้นับล่าสุด', 'เวลาล่าสุด');
-  var s1 = [h1];
-  ALL_LOCS.forEach(function (l) {
-    var p = byLoc[l], info = map[l] || { rounds: [], status: 'none', latest: null }, rs = info.rounds;
-    var stTxt = info.status === 'ok' ? 'ยืนยันตรงกัน' : info.status === 'diff' ? 'ยอดไม่ตรง' : info.status === 'one' ? 'นับ 1 ครั้ง' : 'ยังไม่นับ';
-    var m = l.match(/^H9-L(\d+)-(\d+)$/);
-    var row = [l, m ? 'L' + m[1] : '', m ? m[2] : '', p ? p.line : '', p ? p.code : '', p ? p.spec : '', p ? p.name : '(ช่องว่าง)',
-      rs.length, info.latest ? info.latest.qty : '', stTxt];
-    for (var k = 0; k < maxR; k++) row.push(rs[k] ? rs[k].qty : '');
-    row.push(info.latest ? info.latest.by : '', info.latest ? String(info.latest.at).replace('T', ' ') : '');
-    s1.push(row);
-  });
-  var s2 = [['รอบนับ', 'Location', 'ครั้งที่', 'รหัส Part', 'ชื่อ Part', 'จำนวน', 'สูตรคำนวณ', 'ผู้นับ', 'เวลา', 'หมายเหตุ']];
-  var allR = [];
-  ALL_LOCS.forEach(function (l) { (map[l] ? map[l].rounds : []).forEach(function (r) { allR.push(r); }); });
-  allR.sort(function (a, b) { return a.at < b.at ? -1 : a.at > b.at ? 1 : a.round - b.round; });
-  allR.forEach(function (r) {
-    var p = byLoc[r.loc];
-    s2.push([sess ? sess.title : STK.sid, r.loc, r.round, r.code || (p ? p.code : ''), p ? p.name : '', r.qty, r.calc || '', r.by, String(r.at).replace('T', ' '), r.note || '']);
-  });
-  var fn = 'H9-stock-count-' + (sess ? sess.id : todayYmd()) + '.xlsx';
-  downloadBlob(fn, xlsxBlob([
-    { name: 'สรุปรายช่อง', rows: s1, widths: [11, 5, 5, 6, 16, 16, 26, 10, 12, 14] },
-    { name: 'ประวัติการนับทั้งหมด', rows: s2, widths: [18, 11, 7, 16, 24, 10, 14, 14, 18, 20] }
-  ]));
-}
 
 function renderStock() {
   var sess = stkCurSess();
@@ -3520,6 +3529,7 @@ function renderStock() {
   if ($('stkSessSel')) $('stkSessSel').onchange = function () { STK.sid = this.value; STKS.draft = null; STKS.unlockLoc = ''; saveStk(); syncStockCounts().then(renderStock, renderStock); renderStock(); };
   $('stkNewS').onclick = openNewStockSession;
   $('stkSync').onclick = function () { loadStockSessions().then(function () { return syncStockCounts(); }).then(renderStock, renderStock); };
+
   if ($('stkToggleS')) $('stkToggleS').onclick = function () {
     var act = sess.status === 'closed' ? 'reopenStockSession' : 'closeStockSession';
     if (!confirm((sess.status === 'closed' ? 'เปิดรอบ "' : 'ปิดรอบ "') + sess.title + '"?')) return;
@@ -3673,7 +3683,10 @@ function renderStock() {
   Array.prototype.forEach.call(document.querySelectorAll('[data-stkf]'), function (b) {
     b.onclick = function () { STK.f = b.getAttribute('data-stkf'); saveStk(); renderStock(); };
   });
-  $('stkXlsx').onclick = exportStockXlsx;
+  $('stkXlsx').onclick = function () {   // ดึงยอดล่าสุดจากทุกเครื่องก่อน แล้วค่อย Export
+    var b = this; b.disabled = true; toast('กำลังดึงยอดล่าสุดก่อน Export…', 1500);
+    syncStockCounts().catch(function () {}).then(function () { try { exportStockXlsx(); } catch (e) { toast('Export ไม่สำเร็จ: ' + e.message, 4000); } if ($('stkXlsx')) $('stkXlsx').disabled = false; });
+  };
 }
 
 function downloadCsv(name, rows) {
