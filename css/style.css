@@ -523,3 +523,14 @@ a.btn { text-decoration: none; color: inherit; display: block; }
 .stk-row .r { flex: none; text-align: right; }
 .stk-del { flex: none; border: 1px solid var(--line); background: var(--card); color: var(--red); border-radius: 8px; padding: 4px 8px; font-size: 14px; cursor: pointer; }
 .stk-del:active { background: var(--red-soft); }
+.stk-bay-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin: 10px 0; }
+.stk-bay-cell { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 58px; padding: 4px 2px; border-radius: 10px; border: 2px solid var(--line); background: var(--bg); color: var(--ink); font: inherit; cursor: pointer; overflow: hidden; }
+.stk-bay-cell b { font-size: 13px; line-height: 1.1; }
+.stk-bay-cell small { font-size: 10px; opacity: .9; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stk-bay-cell.r1 { background: var(--blue); border-color: var(--blue); color: #fff; }
+.stk-bay-cell.r2 { background: #e67e22; border-color: #e67e22; color: #fff; }
+.stk-bay-cell.r3 { background: var(--red); border-color: var(--red); color: #fff; }
+.stk-bay-cell.r4 { background: #8a4fd6; border-color: #8a4fd6; color: #fff; }
+.stk-bay-cell.ok { background: var(--green); border-color: var(--green); color: #fff; }
+.stk-bay-cell.cur { box-shadow: 0 0 0 2px #fff, 0 0 0 4px #1f2937; }
+.stk-bay-void { min-height: 58px; }

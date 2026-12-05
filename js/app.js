@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261205-0354'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261205-0359'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3564,8 +3564,46 @@ function renderStock() {
     openCameraScanner(function (txt) { stkScan(txt); }, { title: 'สแกนช่อง / ป้าย Part เพื่อนับสต๊อก' });
   };
   Array.prototype.forEach.call(document.querySelectorAll('[data-stk]'), function (b) {
-    b.onclick = function () { STK.cur = b.getAttribute('data-stk'); STKS.draft = null; saveStk(); renderStock(); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+    b.onclick = function () {
+      var m = b.getAttribute('data-stk').match(/^H9-L(\d+)-(\d+)$/);
+      if (!m) return;
+      openStockBay(+m[1] >= 5 ? 'back' : 'front', Math.ceil(+m[2] / RK_W));
+    };
   });
+  function openStockBay(side, bay) {
+    var lvs = LV_LIST.filter(function (l) { return side === 'back' ? l >= 5 : l <= 4; });
+    var c1 = (bay - 1) * RK_W + 1, c2 = bay * RK_W;
+    var hasBack = LV_LIST.some(function (l) { return l >= 5 && (LEVELS[l] || 0) >= c1; });
+    var curMap = stkByLoc();
+    var cells = lvs.map(function (lv) {
+      var row = '';
+      for (var c = c1; c <= c2; c++) {
+        if (c > (LEVELS[lv] || 0)) { row += '<div class="stk-bay-void"></div>'; continue; }
+        var loc = 'H9-L' + lv + '-' + ('0' + c).slice(-2);
+        var info = curMap[loc], ck = stkColorKey(info), n = info && info.rounds ? info.rounds.length : 0, lp = byLoc[loc];
+        row += '<button type="button" class="stk-bay-cell' + (ck ? ' ' + ck : '') + (STK.cur === loc ? ' cur' : '') + '" data-stkbay="' + esc(loc) + '">' +
+          '<b>L' + lv + '-' + ('0' + c).slice(-2) + '</b>' +
+          '<small>' + (n ? (info.status === 'ok' ? '✅ ' : '') + n + ' ครั้ง' : (lp ? esc(lp.code) : 'ว่าง')) + '</small>' +
+        '</button>';
+      }
+      return row;
+    }).join('');
+    openModal(
+      '<h3>📦 ล็อก ' + bay + ' (' + (side === 'back' ? 'แถวหลัง L5–L8' : 'แถวหน้า L1–L4') + ' · ช่อง ' + ('0' + c1).slice(-2) + '–' + ('0' + c2).slice(-2) + ')</h3>' +
+      (hasBack ? '<div class="seg" style="margin-top:6px"><button type="button" id="sbFront" class="' + (side === 'front' ? 'active' : '') + '">แถวหน้า (L1–L4)</button><button type="button" id="sbBack" class="' + (side === 'back' ? 'active' : '') + '">แถวหลัง (L5–L8)</button></div>' : '') +
+      '<div class="stk-bay-grid">' + cells + '</div>' +
+      '<div class="actions"><button class="btn" id="sbClose">ปิด</button></div>'
+    );
+    $('sbClose').onclick = closeModal;
+    if ($('sbFront')) $('sbFront').onclick = function () { openStockBay('front', bay); };
+    if ($('sbBack')) $('sbBack').onclick = function () { openStockBay('back', bay); };
+    Array.prototype.forEach.call(document.querySelectorAll('[data-stkbay]'), function (btn) {
+      btn.onclick = function () {
+        STK.cur = btn.getAttribute('data-stkbay'); STKS.draft = null; STKS.unlockLoc = '';
+        saveStk(); closeModal(); renderStock(); window.scrollTo({ top: 0, behavior: 'smooth' });
+      };
+    });
+  }
   Array.prototype.forEach.call(document.querySelectorAll('[data-stkrow]'), function (b) {
     b.onclick = function () { STK.cur = b.getAttribute('data-stkrow'); STKS.draft = null; saveStk(); renderStock(); window.scrollTo({ top: 0, behavior: 'smooth' }); };
   });
