@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261205-1849'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261205-1856'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3106,6 +3106,7 @@ var STK = jget('h9pl_stock') || { sid: '', cur: '', f: 'none', auto: false };
 var STK_SESS = jget('h9pl_stksess') || [];
 var STKQ = jget('h9pl_stockq') || [];
 var STKS = { loading: false, err: '', at: 0, busy: null, busySid: '', rows: {}, draft: null, view: 'count' };
+var STK_DELETED_MSG = 'รอบนับสต๊อกนี้ถูกลบแล้ว';
 function saveStk() { jset('h9pl_stock', STK); }
 function stkRowsOf(sid) {
   if (!sid) return [];
@@ -3145,7 +3146,7 @@ function stkByLoc() {
   if (!sid) return m;
   var all = stkRowsOf(sid).slice();
   STKQ.forEach(function (op) {
-    if (op.sid !== sid) return;
+    if (op.sid !== sid || op.sessionDeleted) return;
     var loc = op.item.loc;
     var maxR = 0;
     all.forEach(function (r) { if (r.loc === loc && r.round > maxR) maxR = r.round; });
@@ -3245,15 +3246,19 @@ function stkStats(map) {
   return s;
 }
 
+function setStockSessions(list) {
+  STK_SESS = list || []; jset('h9pl_stksess', STK_SESS);
+  if (stkCurSess()) return;
+  STK.sid = STK_SESS.length ? STK_SESS[0].id : '';
+  STKS.draft = null; STKS.unlockLoc = ''; STKS.photos = null; STKS.at = 0;
+  saveStk();
+}
+
 function loadStockSessions() {
   if (!apiUrl()) return Promise.resolve(STK_SESS);
   STKS.loading = true; STKS.err = '';
   return api('getStockSessions').then(function (list) {
-    STKS.loading = false; STK_SESS = list || []; jset('h9pl_stksess', STK_SESS);
-    if (!STK.sid || !stkCurSess()) {
-      var open = STK_SESS.filter(function (s) { return s.status === 'open'; })[0] || STK_SESS[0];
-      if (open) { STK.sid = open.id; saveStk(); }
-    }
+    STKS.loading = false; setStockSessions(list);
     if (STK.sid) syncStockCounts().catch(function () {});
     return STK_SESS;
   }, function (e) {
@@ -3270,12 +3275,18 @@ function syncStockCounts() {
     return STKS.busy.then(function () { if (STK.sid === sid) return syncStockCounts(); });
   }
   function next() {
-    var op = STKQ[0];
+    var op = STKQ.find(function (item) { return !item.sessionDeleted; });
     if (!op) return Promise.resolve();
     return api('addStockCount', op.by, op.sid, op.item).then(function (res) {
-      STKQ.shift(); jset('h9pl_stockq', STKQ);
+      STKQ.splice(STKQ.indexOf(op), 1); jset('h9pl_stockq', STKQ);
       if (res && res.rows) setStkRows(op.sid, res.rows);
       if (res && res.photoErr) toast('⚠️ ' + res.photoErr, 5000);
+      return next();
+    }, function (e) {
+      if (e.message !== STK_DELETED_MSG) throw e;
+      STKQ.forEach(function (item) { if (item.sid === op.sid) item.sessionDeleted = true; });
+      jset('h9pl_stockq', STKQ);
+      toast('รอบ ' + op.sid + ' ถูกลบแล้ว รายการที่ยังไม่ส่งถูกเก็บไว้ในเครื่อง', 5000);
       return next();
     });
   }
@@ -3294,6 +3305,11 @@ function syncStockCounts() {
           (STKS.view === 'progress' && (!hadCache || hadError || queued !== STKQ.length)))) renderStock();
   }, function (e) {
     STKS.busy = null;
+    if (e.message === STK_DELETED_MSG) {
+      setStockSessions(STK_SESS.filter(function (session) { return session.id !== sid; }));
+      renderStockIfActive();
+      return syncStockCounts();
+    }
     if (S.tab === 'stock' && STK.sid === sid) {
       var msg = e.network && STKS.view !== 'progress' ? '' : (e.message || String(e));
       var changed = STKS.err !== msg;
@@ -3401,6 +3417,43 @@ function openNewStockSession() {
       if (res.session) STK.sid = res.session.id;
       saveStk(); closeModal(); syncStockCounts().then(renderStock, renderStock);
     }, function (e) { $('stkSOk').disabled = false; $('stkSOk').textContent = '✅ สร้างรอบ'; toast(e.message, 3500); });
+  };
+}
+
+function openDeleteStockSession(sess) {
+  openModal('<h3>ลบรอบนับสต๊อก</h3><p><b>' + esc(sess.title) + '</b> (' + esc(sess.id) + ')</p>' +
+    '<p class="small muted">รอบนี้จะหายจากรายการในแอป ประวัติการนับและรูปแนบจะยังเก็บไว้</p>' +
+    '<form id="stkDeleteForm"><label for="stkDeletePin">รหัสผู้ดูแล</label>' +
+    '<input id="stkDeletePin" class="pin-in" type="password" inputmode="numeric" autocomplete="off" maxlength="12" required>' +
+    '<p class="small center" id="stkDeleteError" role="alert" style="color:var(--red)"></p>' +
+    '<div class="actions"><button type="button" class="btn" id="stkDeleteCancel">ยกเลิก</button>' +
+    '<button type="submit" class="btn danger" id="stkDeleteConfirm">ยืนยันลบรอบ</button></div></form>');
+  var form = $('stkDeleteForm'), input = $('stkDeletePin'), submit = $('stkDeleteConfirm');
+  var msg = $('stkDeleteError');
+  input.focus();
+  $('stkDeleteCancel').onclick = closeModal;
+  form.onsubmit = function (e) {
+    e.preventDefault();
+    var pin = input.value.trim();
+    if (!pin || submit.disabled) return;
+    submit.disabled = true; msg.textContent = '';
+    var request = apiUrl() ? api('deleteStockSession', pin, userName(), sess.id) : verifyPin(pin).then(function (ok) {
+      if (!ok) throw new Error('รหัสตั้งค่าไม่ถูกต้อง');
+      if (sess.id.indexOf('LOCAL-') !== 0) throw new Error('ต้องเชื่อมต่อ Google Sheet เพื่อจัดการรอบนี้');
+      return STK_SESS.filter(function (s) { return s.id !== sess.id; });
+    });
+    request.then(function (list) {
+      setStockSessions(list);
+      if ($('stkDeleteForm') === form) closeModal();
+      renderStockIfActive();
+      syncStockCounts();
+      toast('ลบรอบ ' + sess.title + ' แล้ว');
+    }, function (err) {
+      if ($('stkDeleteForm') !== form) return;
+      submit.disabled = false;
+      msg.textContent = err.message;
+      input.select();
+    });
   };
 }
 
@@ -3543,6 +3596,7 @@ function renderStock() {
     stockSessionSelect() + '<button class="btn sm primary" id="stkNewS">➕ รอบใหม่</button>' + refresh +
     (sess ? '<button class="btn sm" id="stkToggleS">' + (sess.status === 'closed' ? '🔓 เปิดรอบ' : '🔒 ปิดรอบ') + '</button>' : '') +
     (sess ? '<button class="btn sm primary stk-xlsx" aria-label="Export Excel">⬇️ Export Excel</button>' : '') +
+    (sess ? '<button type="button" class="btn sm danger" id="stkDeleteS">ลบรอบ</button>' : '') +
   '</div>';
 
   if (!sess) {
@@ -3666,6 +3720,7 @@ function renderStock() {
 
   bindStockHeader();
   $('stkNewS').onclick = openNewStockSession;
+  $('stkDeleteS').onclick = function () { openDeleteStockSession(sess); };
 
   if ($('stkToggleS')) $('stkToggleS').onclick = function () {
     var act = sess.status === 'closed' ? 'reopenStockSession' : 'closeStockSession';
