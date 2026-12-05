@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261205-0732'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261205-1849'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3105,7 +3105,7 @@ function pickCamStatus() {
 var STK = jget('h9pl_stock') || { sid: '', cur: '', f: 'none', auto: false };
 var STK_SESS = jget('h9pl_stksess') || [];
 var STKQ = jget('h9pl_stockq') || [];
-var STKS = { loading: false, err: '', at: 0, busy: null, rows: {}, draft: null };
+var STKS = { loading: false, err: '', at: 0, busy: null, busySid: '', rows: {}, draft: null, view: 'count' };
 function saveStk() { jset('h9pl_stock', STK); }
 function stkRowsOf(sid) {
   if (!sid) return [];
@@ -3136,6 +3136,8 @@ function stkWalkOrder() {
   return list;
 }
 
+function stkSameQty(a, b) { return Math.abs(Number(a.qty) - Number(b.qty)) < 1e-6; }
+
 // รวมผลจากเซิร์ฟเวอร์ + คิวที่รอส่งในเครื่อง → แยกตาม Location พร้อมสถานะยืนยัน
 function stkByLoc() {
   var sid = STK.sid, m = {};
@@ -3159,8 +3161,8 @@ function stkByLoc() {
     m[l].latest = rs[rs.length - 1];
     if (rs.length === 1) m[l].status = 'one';
     else {
-      var curQ = Number(m[l].latest.qty);
-      var matched = rs.slice(0, -1).some(function (x) { return Math.abs(Number(x.qty) - curQ) < 1e-6; });
+      var latest = m[l].latest;
+      var matched = rs.slice(0, -1).some(function (x) { return stkSameQty(x, latest); });
       m[l].status = matched ? 'ok' : 'diff';
     }
   });
@@ -3263,7 +3265,10 @@ function loadStockSessions() {
 function syncStockCounts() {
   var sid = STK.sid;
   if (!sid || !apiUrl()) return Promise.resolve();
-  if (STKS.busy) return STKS.busy;
+  if (STKS.busy) {
+    if (STKS.busySid === sid) return STKS.busy;
+    return STKS.busy.then(function () { if (STK.sid === sid) return syncStockCounts(); });
+  }
   function next() {
     var op = STKQ[0];
     if (!op) return Promise.resolve();
@@ -3274,14 +3279,27 @@ function syncStockCounts() {
       return next();
     });
   }
+  STKS.busySid = sid;
+  var queued = STKQ.length;
+  var hadCache = store('h9pl_stkrows_' + sid) !== null;
   STKS.busy = next().then(function () { return api('getStockCounts', sid); }).then(function (rows) {
-    STKS.busy = null; STKS.err = ''; STKS.at = Date.now();
+    STKS.busy = null;
     var before = JSON.stringify(stkRowsOf(sid));
     setStkRows(sid, rows || []);
-    if (S.tab === 'stock' && before !== JSON.stringify(stkRowsOf(sid)) && $('modal').classList.contains('hidden')) renderStock();
+    if (STK.sid !== sid) return;
+    var hadError = STKS.err;
+    STKS.err = ''; STKS.at = Date.now();
+    if (S.tab === 'stock' && $('modal').classList.contains('hidden') &&
+        (before !== JSON.stringify(stkRowsOf(sid)) ||
+          (STKS.view === 'progress' && (!hadCache || hadError || queued !== STKQ.length)))) renderStock();
   }, function (e) {
     STKS.busy = null;
-    if (S.tab === 'stock') { STKS.err = e.network ? '' : (e.message || String(e)); }
+    if (S.tab === 'stock' && STK.sid === sid) {
+      var msg = e.network && STKS.view !== 'progress' ? '' : (e.message || String(e));
+      var changed = STKS.err !== msg;
+      STKS.err = msg;
+      if (changed && STKS.view === 'progress') renderStock();
+    }
   });
   return STKS.busy;
 }
@@ -3436,8 +3454,82 @@ function stkScan(text) {
 }
 
 
+function stockSessionSelect() {
+  if (!STK_SESS.length) return '<span class="small muted">ยังไม่มีรอบนับสต๊อก</span>';
+  return '<select id="stkSessSel" aria-label="เลือกรอบนับสต๊อก">' + STK_SESS.map(function (s) {
+    return '<option value="' + esc(s.id) + '"' + (s.id === STK.sid ? ' selected' : '') + '>' +
+      (s.status === 'closed' ? '🔒 ' : '📋 ') + esc(s.title) + ' (' + esc(s.id) + ')</option>';
+  }).join('') + '</select>';
+}
+
+function renderStockIfActive() { if (S.tab === 'stock') renderStock(); }
+
+function bindStockHeader() {
+  Array.prototype.forEach.call(document.querySelectorAll('[data-stkview]'), function (b) {
+    b.onclick = function () {
+      var view = b.getAttribute('data-stkview');
+      if (STKS.view === view) return;
+      STKS.view = view; renderStock();
+      if (view === 'progress') syncStockCounts();
+    };
+  });
+  if ($('stkSessSel')) $('stkSessSel').onchange = function () {
+    STK.sid = this.value; STKS.draft = null; STKS.unlockLoc = ''; STKS.err = ''; STKS.at = 0;
+    saveStk(); renderStock();
+    syncStockCounts().then(renderStockIfActive);
+  };
+  $('stkSync').onclick = function () { loadStockSessions().then(syncStockCounts).then(renderStockIfActive); };
+}
+
+function stockProgressHtml() {
+  var map = stkByLoc(), stats = stkStats(map);
+  var passes = [
+    { label: 'นับ 1', scope: 'ทุกช่องในรอบ', done: 0, total: ALL_LOCS.length },
+    { label: 'นับ 2', scope: 'ช่องที่นับ 1 แล้ว', done: 0, total: 0 },
+    { label: 'นับ 3', scope: 'ช่องที่ยอดนับ 1 และ 2 ไม่ตรงกัน', done: 0, total: 0 }
+  ];
+  ALL_LOCS.forEach(function (loc) {
+    var rounds = map[loc].rounds;
+    var first = rounds.find(function (r) { return Number(r.round) === 1; });
+    if (!first) return;
+    passes[0].done++;
+    passes[1].total++;
+    var second = rounds.find(function (r) { return Number(r.round) === 2; });
+    if (!second) return;
+    passes[1].done++;
+    if (stkSameQty(first, second)) return;
+    passes[2].total++;
+    if (rounds.some(function (r) { return Number(r.round) === 3; })) passes[2].done++;
+  });
+  var queued = STKQ.filter(function (op) { return op.sid === STK.sid; }).length;
+  if (apiUrl() && !store('h9pl_stkrows_' + STK.sid) && !queued) {
+    return '<div class="msg idle">' + (STKS.err ? 'ยังไม่มีผลนับที่บันทึกไว้ในเครื่อง' : 'กำลังโหลดผลนับ…') + '</div>';
+  }
+  return '<div class="ck-prog"><div class="ck-nums"><span>นับอย่างน้อย 1 ครั้ง <b>' + stats.done + '/' + ALL_LOCS.length +
+    ' ช่อง</b></span><span>ยืนยันยอดแล้ว <b>' + stats.ok + '</b> ช่อง</span></div>' +
+    (queued ? '<div class="small muted">รวมรายการในเครื่องที่รอส่ง ' + queued + ' รายการ</div>' : '') +
+    '</div>' +
+    passes.map(function (p) {
+      return '<div class="ck-prog stk-progress-pass"><b>' + p.label + '</b> <span class="small muted">' + p.scope + '</span>' +
+        '<progress aria-label="ความคืบหน้า' + p.label + '" aria-valuetext="' + p.done + ' จาก ' + p.total + ' ช่อง" value="' + p.done + '" max="' + (p.total || 1) + '"></progress>' +
+        '<div class="ck-nums"><span>นับแล้ว <b>' + p.done + '/' + p.total + '</b> ช่อง</span><span>รอนับ <b>' + (p.total - p.done) + '</b> ช่อง</span></div></div>';
+    }).join('');
+}
+
 function renderStock() {
   var sess = stkCurSess();
+  var progress = STKS.view === 'progress';
+  var tabs = '<div class="seg stk-tabs" role="group" aria-label="มุมมองนับสต๊อก">' +
+    '<button type="button" class="' + (progress ? '' : 'active') + '" aria-pressed="' + !progress + '" data-stkview="count">นับสต๊อก</button>' +
+    '<button type="button" class="' + (progress ? 'active' : '') + '" aria-pressed="' + progress + '" data-stkview="progress">ความคืบหน้า</button></div>';
+  var refresh = '<button class="btn sm" id="stkSync" aria-label="ซิงค์">🔄</button>';
+  if (progress) {
+    $('main').innerHTML = tabs + '<div class="stk-sess">' + stockSessionSelect() + refresh + '</div>' +
+      (STKS.err ? '<div class="msg err small" role="status">' + esc(STKS.err) + '</div>' : '') +
+      (sess ? stockProgressHtml() : '');
+    bindStockHeader();
+    return;
+  }
   if (!STK.cur || ALL_LOCS.indexOf(STK.cur) < 0) STK.cur = ALL_LOCS[0];
   var map = stkByLoc(), st = stkStats(map), N = ALL_LOCS.length || 1, pct = Math.round(st.done * 100 / N);
   var qCount = STKQ.filter(function (x) { return x.sid === STK.sid; }).length;
@@ -3448,23 +3540,16 @@ function renderStock() {
   });
 
   var sessBar = '<div class="stk-sess">' +
-    (STK_SESS.length
-      ? '<select id="stkSessSel">' + STK_SESS.map(function (s) {
-          return '<option value="' + esc(s.id) + '"' + (s.id === STK.sid ? ' selected' : '') + '>' +
-            (s.status === 'closed' ? '🔒 ' : '📋 ') + esc(s.title) + ' (' + esc(s.id) + ')</option>';
-        }).join('') + '</select>'
-      : '<span class="small muted" style="flex:1">ยังไม่มีรอบนับสต๊อก</span>') +
-    '<button class="btn sm primary" id="stkNewS">➕ รอบใหม่</button>' +
-    '<button class="btn sm" id="stkSync" aria-label="ซิงค์">🔄</button>' +
+    stockSessionSelect() + '<button class="btn sm primary" id="stkNewS">➕ รอบใหม่</button>' + refresh +
     (sess ? '<button class="btn sm" id="stkToggleS">' + (sess.status === 'closed' ? '🔓 เปิดรอบ' : '🔒 ปิดรอบ') + '</button>' : '') +
     (sess ? '<button class="btn sm primary stk-xlsx" aria-label="Export Excel">⬇️ Export Excel</button>' : '') +
   '</div>';
 
   if (!sess) {
-    $('main').innerHTML = '<div class="set-head"><b>📦 นับสต๊อก</b></div>' + sessBar +
+    $('main').innerHTML = tabs + sessBar +
       '<div class="msg idle">กด <b>➕ รอบใหม่</b> เพื่อเปิดรอบนับสต๊อก (นับหลายเครื่องพร้อมกันได้ และนับซ้ำครั้งที่ 2, 3, 4 เพื่อยืนยันได้)</div>';
     $('stkNewS').onclick = openNewStockSession;
-    $('stkSync').onclick = function () { loadStockSessions().then(renderStock); };
+    bindStockHeader();
     return;
   }
 
@@ -3535,6 +3620,7 @@ function renderStock() {
   '</div>';
 
   $('main').innerHTML =
+    tabs +
     '<div class="set-head"><b>📦 นับสต๊อก</b>' +
       (qCount ? '<span class="chip net">⏳ รอส่ง ' + qCount + '</span>' : (STKS.at ? '<span class="small muted">ซิงค์ ' + fmtTime(STKS.at).slice(-5) + '</span>' : '')) +
     '</div>' +
@@ -3578,9 +3664,8 @@ function renderStock() {
       (list.length > 150 ? '<div class="count">แสดง 150 รายการแรก จาก ' + list.length + '</div>' : '') + '</div>' +
     '<div class="actions"><button class="btn primary stk-xlsx">⬇️ Export Excel</button></div>';
 
-  if ($('stkSessSel')) $('stkSessSel').onchange = function () { STK.sid = this.value; STKS.draft = null; STKS.unlockLoc = ''; saveStk(); syncStockCounts().then(renderStock, renderStock); renderStock(); };
+  bindStockHeader();
   $('stkNewS').onclick = openNewStockSession;
-  $('stkSync').onclick = function () { loadStockSessions().then(function () { return syncStockCounts(); }).then(renderStock, renderStock); };
 
   if ($('stkToggleS')) $('stkToggleS').onclick = function () {
     var act = sess.status === 'closed' ? 'reopenStockSession' : 'closeStockSession';
