@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261205-0630'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261205-0643'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -1600,7 +1600,7 @@ function zipStore(files) {   // files: [{ name, data: Uint8Array }]
 }
 function xmlEsc(v) { return String(v == null ? '' : v).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, ''); }
 function colName(i) { var s = ''; i++; while (i) { var m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; }
-// sheets: [{ name, rows: [[...]], widths: [..] }] · แถวแรก = หัวตาราง (ตัวหนา ตรึงไว้ มีตัวกรอง)
+// sheets: [{ name, rows: [[...]], widths: [..] }] · แถวแรก = หัวตาราง (ตัวหนา ตรึงไว้ มีตัวกรอง) · ช่องที่เป็น { link, text } = ลิงก์
 function xlsxBlob(sheets) {
   var enc = new TextEncoder(), files = [];
   function add(name, str) { files.push({ name: name, data: enc.encode(str) }); }
@@ -1615,10 +1615,10 @@ function xlsxBlob(sheets) {
   add('xl/_rels/workbook.xml.rels', H + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
     sheets.map(function (s, i) { return '<Relationship Id="rId' + (i + 1) + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet' + (i + 1) + '.xml"/>'; }).join('') +
     '<Relationship Id="rId' + (sheets.length + 1) + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>');
-  add('xl/styles.xml', H + '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts>' +
+  add('xl/styles.xml', H + '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><u/><sz val="11"/><color rgb="FF0563C1"/><name val="Calibri"/></font></fonts>' +
     '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1F5FBF"/></patternFill></fill></fills>' +
     '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
-    '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/></cellXfs>' +
+    '<cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs>' +
     '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>');
   sheets.forEach(function (s, si) {
     var last = colName(s.rows[0].length - 1);
@@ -1626,6 +1626,10 @@ function xlsxBlob(sheets) {
       return '<row r="' + (ri + 1) + '">' + r.map(function (v, ci) {
         var ref = colName(ci) + (ri + 1), st = ri === 0 ? ' s="1"' : '';
         if (typeof v === 'number' && isFinite(v)) return '<c r="' + ref + '"' + st + '><v>' + v + '</v></c>';
+        if (v && typeof v === 'object' && v.link) {   // { link, text } → ลิงก์กดได้ (สูตร HYPERLINK)
+          var q = function (x) { return xmlEsc(String(x).replace(/"/g, '""')); };
+          return '<c r="' + ref + '" s="2" t="str"><f>HYPERLINK("' + q(v.link) + '","' + q(v.text || v.link) + '")</f><v>' + xmlEsc(v.text || v.link) + '</v></c>';
+        }
         if (v == null || v === '') return ri === 0 ? '<c r="' + ref + '"' + st + '/>' : '';
         return '<c r="' + ref + '" t="inlineStr"' + st + '><is><t xml:space="preserve">' + xmlEsc(v) + '</t></is></c>';
       }).join('') + '</row>';
@@ -3171,14 +3175,35 @@ function kdH9Qty(code) {
   var rows = KD && KD.rows && KD.rows[code]; if (!rows) return '';
   var t = 0; rows.forEach(function (r) { if (r[3] === KD_H9_WH && kdUsable(r)) t += Number(r[1]) || 0; }); return t;
 }
-function exportStockXlsx() {
+// ลิงก์รูปใน Google Drive ของทุกช่องที่มีรูป → { 'loc|round': [{ fileId, inSheet }] } (ถามทีละช่อง ครั้งละ 6 ช่อง)
+function stkPhotoLinks() {
+  var locs = {}, out = {};
+  stkRowsOf(STK.sid).forEach(function (r) { if (r.photo) locs[r.loc] = 1; });
+  var list = Object.keys(locs);
+  if (!list.length || !apiUrl()) return Promise.resolve(out);
+  function batch(i) {
+    if (i >= list.length) return Promise.resolve(out);
+    return Promise.all(list.slice(i, i + 6).map(function (loc) {
+      return api('getStockPhoto', STK.sid, loc, 0).then(function (ps) {
+        (ps || []).forEach(function (x) { var k = loc + '|' + x.round; (out[k] = out[k] || []).push({ fileId: x.fileId || '', inSheet: !x.fileId }); });
+      }, function () { /* ช่องนี้โหลดไม่ได้ → ไม่มีลิงก์ */ });
+    })).then(function () { return batch(i + 6); });
+  }
+  return batch(0);
+}
+function stkPhotoCell(p, label) {
+  if (!p) return '';
+  return p.fileId ? { link: 'https://drive.google.com/file/d/' + p.fileId + '/view', text: label } : 'รูปเก็บในชีท (ไม่มีลิงก์)';
+}
+function exportStockXlsx(links) {
+  links = links || {};
   var sess = stkCurSess(); if (!sess) { toast('เลือกรอบนับสต๊อกก่อน'); return; }
   var map = stkByLoc(), st = stkStats(map), haveKd = KD && KD.rows && Object.keys(KD.rows).length > 0;
   var stLbl = { none: 'ยังไม่นับ', one: 'นับ 1 ครั้ง', ok: 'ยืนยันแล้ว (ตรงกัน)', diff: 'ยอดไม่ตรงกัน — ต้องนับซ้ำ' };
   var maxR = 2; ALL_LOCS.forEach(function (l) { if (map[l] && map[l].rounds.length > maxR) maxR = map[l].rounds.length; });
   var rCols = []; for (var ri = 1; ri <= maxR; ri++) rCols.push('ครั้งที่ ' + ri, 'คนนับครั้งที่ ' + ri);   // ยอด + คนนับ ของแต่ละครั้ง
   var s1 = [['Location', 'ชั้น', 'ช่อง', 'ล็อก', 'รหัส Part', 'Specification', 'ชื่อ', 'Line', 'สถานะ', 'ยอดนับ (ล่าสุด)', 'หน่วย', 'กล่อง', 'Packing std (ชิ้น/กล่อง)', 'เศษ', 'วิธีคำนวณ', 'จำนวนครั้งที่นับ'].concat(rCols).concat(['คนนับล่าสุด', 'เวลานับล่าสุด'])
-    .concat(haveKd ? ['ยอด Kingdee (H9) ณ ' + kdWhen(KD.snap), 'ส่วนต่าง (นับ − Kingdee)'] : []).concat(['หมายเหตุ', 'มีรูป'])];
+    .concat(haveKd ? ['ยอด Kingdee (H9) ณ ' + kdWhen(KD.snap), 'ส่วนต่าง (นับ − Kingdee)'] : []).concat(['หมายเหตุ', 'มีรูป', 'ลิงก์รูป (ครั้งล่าสุดที่มีรูป)'])];
   ALL_LOCS.forEach(function (l) {
     var m = l.match(/L(\d+)-(\d+)/), lv = +m[1], col = +m[2], p = byLoc[l], info = map[l] || { rounds: [], status: 'none' }, la = info.latest, c = stkSplitCalc(la && la.calc);
     var code = (la && la.code) || (p ? p.code : ''), kq = haveKd && code ? kdH9Qty(code) : '';
@@ -3186,20 +3211,26 @@ function exportStockXlsx() {
       la ? Number(la.qty) : '', partUnit(p) || '', c.boxes, c.per, c.rem, la ? la.calc || '' : '', info.rounds.length].concat(rCols.map(function (_, k) { var r = info.rounds[k >> 1]; return !r ? '' : k % 2 ? r.by || '' : Number(r.qty); }))
       .concat([la ? la.by : '', la ? String(la.at).replace('T', ' ').slice(0, 16) : ''])
       .concat(haveKd ? [kq, la && kq !== '' ? Number(la.qty) - kq : ''] : [])
-      .concat([la ? la.note || '' : '', info.rounds.some(function (r) { return r.photo; }) ? 'มี' : '']));
+      .concat([la ? la.note || '' : '', info.rounds.some(function (r) { return r.photo; }) ? 'มี' : '', (function () {
+        for (var k = info.rounds.length - 1; k >= 0; k--) {
+          var ps = links[l + '|' + info.rounds[k].round];
+          if (ps && ps.length) return stkPhotoCell(ps[0], 'ดูรูป ครั้งที่ ' + info.rounds[k].round + (ps.length > 1 ? ' (' + ps.length + ' รูป)' : ''));
+        }
+        return '';
+      })()]));
   });
-  var s2 = [['Location', 'ครั้งที่', 'รหัส Part', 'Specification', 'ยอดนับ', 'หน่วย', 'กล่อง', 'Packing std (ชิ้น/กล่อง)', 'เศษ', 'วิธีคำนวณ', 'คนนับ', 'เวลา', 'หมายเหตุ', 'รูป', 'สถานะส่ง']];
+  var s2 = [['Location', 'ครั้งที่', 'รหัส Part', 'Specification', 'ยอดนับ', 'หน่วย', 'กล่อง', 'Packing std (ชิ้น/กล่อง)', 'เศษ', 'วิธีคำนวณ', 'คนนับ', 'เวลา', 'หมายเหตุ', 'รูป', 'ลิงก์รูป 1', 'ลิงก์รูป 2', 'ลิงก์รูป 3', 'สถานะส่ง']];
   stkRowsOf(STK.sid).concat(STKQ.filter(function (op) { return op.sid === STK.sid; }).map(function (op) { return { loc: op.item.loc, round: '', code: op.item.code, qty: op.item.qty, calc: op.item.calc, by: op.by, at: op.at, note: op.item.note, photo: (op.item.photos || []).length, pending: 1 }; }))
     .slice().sort(function (a, b) { return a.loc.localeCompare(b.loc) || (a.round || 99) - (b.round || 99); })
-    .forEach(function (r) { var c = stkSplitCalc(r.calc), p = byLoc[r.loc]; s2.push([r.loc, r.round || '(รอส่ง)', r.code, p ? p.spec || '' : '', Number(r.qty), partUnit(p) || '', c.boxes, c.per, c.rem, r.calc || '', r.by, String(r.at).replace('T', ' ').slice(0, 16), r.note || '', r.photo ? r.photo + ' รูป' : '', r.pending ? 'รอส่ง' : '']); });
+    .forEach(function (r) { var c = stkSplitCalc(r.calc), p = byLoc[r.loc]; s2.push([r.loc, r.round || '(รอส่ง)', r.code, p ? p.spec || '' : '', Number(r.qty), partUnit(p) || '', c.boxes, c.per, c.rem, r.calc || '', r.by, String(r.at).replace('T', ' ').slice(0, 16), r.note || '', r.photo ? r.photo + ' รูป' : ''].concat([0, 1, 2].map(function (k) { var ps = links[r.loc + '|' + r.round]; return stkPhotoCell(ps && ps[k], 'รูป ' + (k + 1)); })).concat([r.pending ? 'รอส่ง' : ''])); });
   var people = {}; stkRowsOf(STK.sid).forEach(function (r) { people[r.by] = (people[r.by] || 0) + 1; });
   var s3 = [['หัวข้อ', 'ค่า'], ['รอบนับ', sess.title + ' (' + sess.id + ')'], ['สถานะรอบ', sess.status === 'closed' ? 'ปิดแล้ว' : 'เปิดอยู่'], ['ช่องทั้งหมด', ALL_LOCS.length],
     ['นับแล้ว', st.done], ['ยืนยันแล้ว (ตรงกัน)', st.ok], ['นับ 1 ครั้ง', st.one], ['ยอดไม่ตรงกัน', st.diff], ['ยังไม่นับ', st.none]]
     .concat(Object.keys(people).map(function (k) { return ['จำนวนครั้งที่นับ · ' + k, people[k]]; }))
     .concat([['Export เมื่อ', nowLocal().replace('T', ' ').slice(0, 16)], ['Export โดย', userName()], ['ยอด Kingdee', haveKd ? 'ณ ' + (KD.snap || '-') + ' (คลัง ' + KD_H9_WH + ')' : 'ไม่ได้โหลด']]);
   downloadBlob('H9-stockcount-' + sess.id + '-' + nowLocal().slice(0, 10) + '.xlsx', xlsxBlob([
-    { name: 'รายช่อง', rows: s1, widths: [12, 6, 6, 6, 14, 16, 30, 8, 22, 12, 7, 8, 12, 8, 14, 10].concat(rCols.map(function (_, k) { return k % 2 ? 12 : 9; })).concat([12, 16]).concat(haveKd ? [14, 14] : []).concat([20, 7]) },
-    { name: 'ทุกครั้งที่นับ', rows: s2, widths: [12, 8, 14, 16, 10, 7, 8, 12, 8, 14, 12, 16, 20, 8, 9] },
+    { name: 'รายช่อง', rows: s1, widths: [12, 6, 6, 6, 14, 16, 30, 8, 22, 12, 7, 8, 12, 8, 14, 10].concat(rCols.map(function (_, k) { return k % 2 ? 12 : 9; })).concat([12, 16]).concat(haveKd ? [14, 14] : []).concat([20, 7, 22]) },
+    { name: 'ทุกครั้งที่นับ', rows: s2, widths: [12, 8, 14, 16, 10, 7, 8, 12, 8, 14, 12, 16, 20, 8, 10, 10, 10, 9] },
     { name: 'สรุป', rows: s3, widths: [28, 40] }]));
   toast('ดาวน์โหลด Excel แล้ว');
 }
@@ -3695,7 +3726,9 @@ function renderStock() {
   });
   $('stkXlsx').onclick = function () {   // ดึงยอดล่าสุดจากทุกเครื่องก่อน แล้วค่อย Export
     var b = this; b.disabled = true; toast('กำลังดึงยอดนับ + ยอด Kingdee ล่าสุดก่อน Export…', 2000);
-    Promise.all([syncStockCounts().catch(function () {}), loadKd(true).catch(function () {})]).then(function () { try { exportStockXlsx(); } catch (e) { toast('Export ไม่สำเร็จ: ' + e.message, 4000); } if ($('stkXlsx')) $('stkXlsx').disabled = false; });
+    Promise.all([syncStockCounts().catch(function () {}), loadKd(true).catch(function () {})])
+      .then(function () { return stkPhotoLinks().catch(function () { return {}; }); })
+      .then(function (links) { try { exportStockXlsx(links); } catch (e) { toast('Export ไม่สำเร็จ: ' + e.message, 4000); } if ($('stkXlsx')) $('stkXlsx').disabled = false; });
   };
 }
 
