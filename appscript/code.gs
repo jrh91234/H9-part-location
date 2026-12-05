@@ -21,7 +21,8 @@ const STK_SESS_SHEET = 'StockSessions'; // รอบนับสต๊อก (�
 const STK_SESS_HEADERS = ['session_id', 'title', 'status', 'created_by', 'created_at', 'closed_by', 'closed_at', 'note'];
 const STK_CNT_SHEET = 'StockCounts'; // ผลนับสต๊อกแต่ละช่อง (รองรับนับซ้ำครั้งที่ 1, 2, 3, 4... เพื่อยืนยัน)
 const STK_CNT_HEADERS = ['session_id', 'loc', 'round', 'part_code', 'qty', 'calc', 'by', 'at', 'note'];
-// รูปถ่ายประกอบการนับ: ย่อ/บีบอัดจากหน้าเว็บ (JPEG ~20–35 KB) เก็บเป็น data URL ในชีทเดียวกัน — ไม่ต้องขอสิทธิ์ Google Drive เพิ่ม
+// รูปถ่ายประกอบการนับ: เก็บไฟล์ใน Google Drive (โฟลเดอร์ "H9 Part Location - รูปนับสต๊อก" / รอบนับ) · ชีทเก็บ drive:<fileId>
+// ถ้า Drive ใช้ไม่ได้ (ยังไม่อนุญาต) และรูปเล็กพอ → เก็บเป็น data URL ในชีทแทน (กันรูปหาย)
 const STK_PHOTO_SHEET = 'StockPhotos';
 const STK_PHOTO_HEADERS = ['session_id', 'loc', 'round', 'by', 'at', 'photo'];
 const TZ = 'Asia/Bangkok';
@@ -72,6 +73,8 @@ function setupFromMenu() {
   pjobSheet_();
   stkSessSheet_();
   stkCntSheet_();
+  stkPhotoSheet_();
+  try { stkPhotoFolder_(''); } catch (e) { /* ยังไม่อนุญาต Drive */ }
   SpreadsheetApp.getUi().alert('พร้อมใช้งาน: ชีต "' + ASSIGN_SHEET + '", "' + LOG_SHEET + '", "' + NEW_SHEET + '", "' + PICK_SHEET + '", "' + STK_SESS_SHEET + '" และ "' + STK_CNT_SHEET + '"');
 }
 
@@ -598,11 +601,23 @@ function addStockCount(by, sessionId, item) {
     rows.forEach(function (r) { if (r.loc === loc && r.round > maxR) maxR = r.round; });
     const round = maxR + 1, at = now_();
     sh.appendRow([sessionId, loc, String(round), code, String(qRound), calc, by, at, note]);
-    (Array.isArray(item.photos) ? item.photos : item.photo ? [item.photo] : []).slice(0, 3).forEach(function (ph) {
+    let photoErr = '';
+    (Array.isArray(item.photos) ? item.photos : item.photo ? [item.photo] : []).slice(0, 3).forEach(function (ph, i) {
       ph = String(ph || '');
-      if (/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/=]+$/.test(ph) && ph.length < 49000) stkPhotoSheet_().appendRow([sessionId, loc, String(round), by, at, ph]);
+      const m = ph.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+\/=]+)$/);
+      if (!m || ph.length > 3000000) return;
+      try {
+        const name = sessionId + '_' + loc.replace(/^H9-/, '') + '_r' + round + '_' + (i + 1) + '_' + at.replace(/[-:T]/g, '') + '.' + (m[1] === 'image/png' ? 'png' : m[1] === 'image/webp' ? 'webp' : 'jpg');
+        const file = stkPhotoFolder_(sessionId).createFile(Utilities.newBlob(Utilities.base64Decode(m[2]), m[1], name));
+        try { file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e2) { /* นโยบายองค์กรห้ามแชร์ลิงก์ → เปิดได้เฉพาะคนที่มีสิทธิ์ */ }
+        file.setDescription(loc + ' · ครั้งที่ ' + round + ' · ' + by + ' · ' + at);
+        stkPhotoSheet_().appendRow([sessionId, loc, String(round), by, at, 'drive:' + file.getId()]);
+      } catch (e) {
+        photoErr = 'เก็บรูปใน Google Drive ไม่สำเร็จ: ' + ((e && e.message) || e);
+        if (ph.length < 49000) stkPhotoSheet_().appendRow([sessionId, loc, String(round), by, at, ph]);
+      }
     });
-    return { round: round, rows: publicStkCnt_(readStkCnt_(sh, sessionId)) };
+    return { round: round, rows: publicStkCnt_(readStkCnt_(sh, sessionId)), photoErr: photoErr };
   } finally {
     lock.releaseLock();
   }
@@ -641,5 +656,24 @@ function getStockPhoto(sessionId, loc, round) {
   if (n <= 0) return [];
   return sh.getRange(2, 1, n, STK_PHOTO_HEADERS.length).getValues()
     .filter(function (r) { return String(r[0]) === sessionId && String(r[1]) === loc && (!round || Number(r[2]) === round); })
-    .map(function (r) { return { round: Number(r[2]), by: String(r[3]), at: ts_(r[4]), photo: String(r[5]) }; });
+    .map(function (r) {
+      const v = String(r[5]), d = v.indexOf('drive:') === 0 ? v.slice(6) : '';
+      return { round: Number(r[2]), by: String(r[3]), at: ts_(r[4]), fileId: d, photo: d ? '' : v };
+    });
+}
+// โฟลเดอร์เก็บรูป: สร้างครั้งแรกแล้วจำ ID ไว้ใน Script Properties (STOCK_PHOTO_FOLDER_ID) · แยกโฟลเดอร์ย่อยตามรอบนับ
+function stkPhotoFolder_(sessionId) {
+  const props = PropertiesService.getScriptProperties();
+  let root = null, id = props.getProperty('STOCK_PHOTO_FOLDER_ID');
+  if (id) { try { root = DriveApp.getFolderById(id); } catch (e) { root = null; } }
+  if (!root) { root = DriveApp.createFolder('H9 Part Location - รูปนับสต๊อก'); props.setProperty('STOCK_PHOTO_FOLDER_ID', root.getId()); }
+  if (!sessionId) return root;
+  const it = root.getFoldersByName(sessionId);
+  return it.hasNext() ? it.next() : root.createFolder(sessionId);
+}
+/** กดรันฟังก์ชันนี้ 1 ครั้งในหน้า Apps Script เพื่ออนุญาตให้เก็บรูปใน Google Drive */
+function authorizeDrive() {
+  const f = stkPhotoFolder_('');
+  Logger.log('พร้อมเก็บรูปที่โฟลเดอร์: ' + f.getName() + ' — ' + f.getUrl());
+  return f.getUrl();
 }

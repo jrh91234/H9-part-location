@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261205-0408'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261205-0417'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3189,6 +3189,7 @@ function syncStockCounts() {
     return api('addStockCount', op.by, op.sid, op.item).then(function (res) {
       STKQ.shift(); jset('h9pl_stockq', STKQ);
       if (res && res.rows) setStkRows(op.sid, res.rows);
+      if (res && res.photoErr) toast('⚠️ ' + res.photoErr, 5000);
       return next();
     });
   }
@@ -3214,12 +3215,13 @@ function shrinkPhoto(file) {
     var url = URL.createObjectURL(file), img = new Image();
     img.onload = function () {
       URL.revokeObjectURL(url);
-      var tries = [[960, 0.6], [800, 0.55], [640, 0.5], [520, 0.45], [420, 0.45]], c = document.createElement('canvas');
+      // เก็บใน Google Drive → ละเอียดพอซูมอ่านป้าย (~1600 px) แต่ไม่เกิน ~450 KB/รูป ให้ส่งได้เร็ว
+      var tries = [[1600, 0.8], [1400, 0.75], [1200, 0.7], [1000, 0.65], [800, 0.6]], c = document.createElement('canvas');
       for (var i = 0; i < tries.length; i++) {
         var k = Math.min(1, tries[i][0] / Math.max(img.width, img.height)), w = Math.round(img.width * k), h = Math.round(img.height * k);
         c.width = w; c.height = h; c.getContext('2d').drawImage(img, 0, 0, w, h);
         var d = c.toDataURL('image/jpeg', tries[i][1]);
-        if (d.length < 45000) return ok(d);
+        if (d.length < 600000) return ok(d);
       }
       bad(new Error('รูปใหญ่เกินไป'));
     };
@@ -3235,7 +3237,10 @@ function openStkPhotos(loc, round, local) {
   if (local && local.length) return;
   api('getStockPhoto', STK.sid, loc, round).then(function (list) {
     if (!$('stkPhBody')) return;
-    $('stkPhBody').innerHTML = list.length ? list.map(function (x) { return '<img class="stk-phbig" src="' + x.photo + '" alt=""><div class="small muted center">👤 ' + esc(x.by) + ' · ' + esc(String(x.at).slice(11, 16)) + '</div>'; }).join('') : '<div class="msg warn">ไม่พบรูป</div>';
+    $('stkPhBody').innerHTML = list.length ? list.map(function (x) {
+      var img = x.fileId ? '<a href="https://drive.google.com/file/d/' + esc(x.fileId) + '/view" target="_blank" rel="noopener">' + imgTag(x.fileId, 1200, 'stk-phbig') + '</a>' : '<img class="stk-phbig" src="' + x.photo + '" alt="">';
+      return img + '<div class="small muted center">👤 ' + esc(x.by) + ' · ' + esc(String(x.at).slice(11, 16)) + (x.fileId ? ' · แตะรูปเพื่อเปิดใน Google Drive' : '') + '</div>';
+    }).join('') : '<div class="msg warn">ไม่พบรูป</div>';
   }, function (e) { if ($('stkPhBody')) $('stkPhBody').innerHTML = '<div class="msg err">โหลดรูปไม่ได้: ' + esc(e.network ? 'เชื่อมต่อไม่สำเร็จ' : e.message) + '</div>'; });
 }
 function stkSaveCount(loc, qty, calc, note) {
