@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261205-0359'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261205-0401'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3563,11 +3563,12 @@ function renderStock() {
   $('stkCam').onclick = function () {
     openCameraScanner(function (txt) { stkScan(txt); }, { title: 'สแกนช่อง / ป้าย Part เพื่อนับสต๊อก' });
   };
-  Array.prototype.forEach.call(document.querySelectorAll('[data-stk]'), function (b) {
-    b.onclick = function () {
-      var m = b.getAttribute('data-stk').match(/^H9-L(\d+)-(\d+)$/);
-      if (!m) return;
-      openStockBay(+m[1] >= 5 ? 'back' : 'front', Math.ceil(+m[2] / RK_W));
+  Array.prototype.forEach.call(document.querySelectorAll('.rk.stk-rk .rk-bay:not(.empty)'), function (bayEl) {
+    bayEl.onclick = function (e) {
+      var cell = e.target.closest && e.target.closest('[data-stk]') || bayEl.querySelector('[data-stk]');
+      if (!cell) return;
+      var m = cell.getAttribute('data-stk').match(/^H9-L(\d+)-(\d+)$/);
+      if (m) openStockBay(+m[1] >= 5 ? 'back' : 'front', Math.ceil(+m[2] / RK_W));
     };
   });
   function openStockBay(side, bay) {
