@@ -474,6 +474,8 @@ a.btn { text-decoration: none; color: inherit; display: block; }
 /* 📦 นับสต๊อก */
 .stk-sess { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; margin-bottom: 10px; }
 .stk-sess select { flex: 1; min-width: 160px; font: inherit; font-weight: 600; padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); }
+.stk-tabs { margin-bottom: 10px; }
+.stk-progress-pass progress { display: block; width: 100%; height: 12px; margin-top: 8px; accent-color: var(--blue); }
 .rc.stk-r1 { background: var(--blue); }
 .rc.stk-r2 { background: #e67e22; }
 .rc.stk-r3 { background: var(--red); }
