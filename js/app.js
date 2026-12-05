@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261205-0332'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261205-0337'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3378,11 +3378,14 @@ function renderStock() {
   else if (info.status === 'one') verdictHtml = '<div class="stk-verdict one">⚠️ ช่องนี้มีคนนับรอบที่ 1 แล้ว (โดย <b>' + esc(rounds[0].by) + '</b>) — หากต้องการนับรอบที่ 2 กรอกยอดด้านล่าง</div>';
 
   var roundsHtml = rounds.length ? '<div class="stk-rounds">' + rounds.map(function (r) {
+    var showQ = reveal || r.by === userName();
     return '<div class="stk-r"><span class="stk-rn">ครั้งที่ ' + r.round + '</span>' +
-      (reveal
+      (showQ
         ? '<span class="stk-rq">' + fmtQ(r.qty) + '</span>' + (r.calc ? '<span class="small muted">(' + esc(r.calc) + ')</span>' : '') + (r.note ? '<span class="small muted">· ' + esc(r.note) + '</span>' : '')
         : '<span class="small muted">🔒 ซ่อนยอด (Blind)</span>') +
-      '<span class="stk-rm">👤 ' + esc(r.by) + (r.pending ? ' ⏳' : '') + '<br>' + esc(String(r.at).slice(11, 16)) + '</span></div>';
+      '<span class="stk-rm">👤 ' + esc(r.by) + (r.pending ? ' ⏳' : '') + '<br>' + esc(String(r.at).slice(11, 16)) + '</span>' +
+      (!closed ? '<button type="button" class="stk-del" data-stkdel="' + r.round + '" data-stkp="' + (r.pending ? '1' : '') + '" aria-label="ลบ">🗑</button>' : '') +
+      '</div>';
   }).join('') + '</div>' : '';
 
   var formHtml = '';
@@ -3449,8 +3452,9 @@ function renderStock() {
     '</div>' +
     '<div id="stkList">' + (list.length ? list.slice(0, 150).map(function (l) {
       var lp = byLoc[l], li = map[l] || { rounds: [], status: 'none', latest: null };
-      var rHtml = li.status === 'ok' && li.latest
-        ? '<b>' + fmtQ(li.latest.qty) + '</b><div class="small muted">✅ ' + li.rounds.length + ' ครั้ง</div>'
+      var showListQ = li.latest && (li.status === 'ok' || li.latest.by === userName());
+      var rHtml = showListQ
+        ? '<b>' + fmtQ(li.latest.qty) + '</b><div class="small muted">' + (li.status === 'ok' ? '✅ ' : li.status === 'diff' ? '⚠️ ' : '1️⃣ ') + li.rounds.length + ' ครั้ง</div>'
         : li.status === 'diff'
           ? '<span class="small" style="color:var(--red)"><b>⚠️ ไม่ตรง</b></span><div class="small muted">นับ ' + li.rounds.length + ' ครั้ง</div>'
           : li.status === 'one'
@@ -3479,6 +3483,30 @@ function renderStock() {
   $('stkNext').onclick = function () { STK.cur = walk[(wi + 1) % walk.length]; STKS.draft = null; STKS.unlockLoc = ''; saveStk(); renderStock(); };
 
   if ($('stkUnlock')) $('stkUnlock').onclick = function () { STKS.unlockLoc = cur; renderStock(); };
+
+  Array.prototype.forEach.call(document.querySelectorAll('[data-stkdel]'), function (b) {
+    b.onclick = function () {
+      var rnd = Number(b.getAttribute('data-stkdel')), isPend = b.getAttribute('data-stkp') === '1';
+      var rec = rounds.filter(function (x) { return x.round === rnd; })[0];
+      var who = rec && rec.by !== userName() ? ' (โดย ' + rec.by + ')' : '';
+      if (!confirm('ลบยอดครั้งที่ ' + rnd + ' ของ ' + shortLoc(cur) + who + '?')) return;
+      if (isPend) {
+        var idx = -1;
+        for (var i = STKQ.length - 1; i >= 0; i--) { if (STKQ[i].sid === STK.sid && STKQ[i].item.loc === cur) { idx = i; break; } }
+        if (idx >= 0) { STKQ.splice(idx, 1); jset('h9pl_stockq', STKQ); }
+        STKS.unlockLoc = ''; renderStock(); toast('ลบรายการรอส่งแล้ว'); return;
+      }
+      if (!apiUrl()) {
+        setStkRows(STK.sid, stkRowsOf(STK.sid).filter(function (x) { return !(x.loc === cur && x.round === rnd); }));
+        STKS.unlockLoc = ''; renderStock(); toast('ลบยอดครั้งที่ ' + rnd + ' แล้ว'); return;
+      }
+      b.disabled = true;
+      api('deleteStockCount', userName(), STK.sid, cur, rnd).then(function (res) {
+        if (res && res.rows) setStkRows(STK.sid, res.rows);
+        STKS.unlockLoc = ''; renderStock(); toast('ลบยอดครั้งที่ ' + rnd + ' แล้ว');
+      }, function (e) { b.disabled = false; toast(e.network ? 'ต้องต่อเน็ตเพื่อลบรายการที่ส่งขึ้น Sheet แล้ว' : e.message, 3500); });
+    };
+  });
 
   if (!closed && !lockForm) {
     var calcFormula = '';

@@ -506,3 +506,5 @@ a.btn { text-decoration: none; color: inherit; display: block; }
 .stk-row .l { flex: none; font-weight: 800; min-width: 54px; color: var(--blue); }
 .stk-row .m { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .stk-row .r { flex: none; text-align: right; }
+.stk-del { flex: none; border: 1px solid var(--line); background: var(--card); color: var(--red); border-radius: 8px; padding: 4px 8px; font-size: 14px; cursor: pointer; }
+.stk-del:active { background: var(--red-soft); }

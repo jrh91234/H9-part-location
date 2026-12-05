@@ -33,7 +33,7 @@ const API_ACTIONS = { ping: ping, checkPin: checkPin, getAssignments: getAssignm
   getPicks: getPicks, pickItem: pickItem, unpickItem: unpickItem, resetPicks: resetPicks,
   getPickStats: getPickStats, getPickDetail: getPickDetail, getPickJobs: getPickJobs, createPickJob: createPickJob, closePickJob: closePickJob,
   getStockSessions: getStockSessions, createStockSession: createStockSession, closeStockSession: closeStockSession, reopenStockSession: reopenStockSession,
-  getStockCounts: getStockCounts, addStockCount: addStockCount };
+  getStockCounts: getStockCounts, addStockCount: addStockCount, deleteStockCount: deleteStockCount };
 
 function doPost(e) {
   let out;
@@ -587,6 +587,29 @@ function addStockCount(by, sessionId, item) {
     const round = maxR + 1, at = now_();
     sh.appendRow([sessionId, loc, String(round), code, String(qRound), calc, by, at, note]);
     return { round: round, rows: publicStkCnt_(readStkCnt_(sh, sessionId)) };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** ลบผลนับที่บันทึกผิด (ลบแถวใน StockCounts + บันทึก Log) */
+function deleteStockCount(by, sessionId, loc, round) {
+  by = cleanBy_(by); sessionId = cleanId_(sessionId, 40);
+  loc = String(loc || '').trim().toUpperCase();
+  round = Number(round);
+  if (!sessionId || !LOC_RE.test(loc) || !round) throw new Error('ข้อมูลไม่ครบ');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const sess = readStkSess_(stkSessSheet_()).filter(function (s) { return s.id === sessionId; })[0];
+    if (sess && sess.status === 'closed') throw new Error('รอบนับสต๊อกนี้ปิดแล้ว');
+    const sh = stkCntSheet_(), rows = readStkCnt_(sh, sessionId);
+    const targets = rows.filter(function (r) { return r.loc === loc && r.round === round; });
+    targets.sort(function (a, b) { return b.row - a.row; }).forEach(function (r) {
+      sh.deleteRow(r.row);
+      logSheet_().appendRow([now_(), by, 'delete_stock_count', loc, String(r.qty), '', 'ครั้งที่ ' + round + ' (เดิมโดย ' + r.by + ')']);
+    });
+    return { rows: publicStkCnt_(readStkCnt_(sh, sessionId)) };
   } finally {
     lock.releaseLock();
   }
