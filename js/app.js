@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261205-0337'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261205-0350'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3257,12 +3257,17 @@ function openNewStockSession() {
   };
 }
 
+function stkColorKey(info) {
+  if (!info || !info.rounds || !info.rounds.length) return '';
+  if (info.status === 'ok') return 'ok';
+  var n = info.rounds.length;
+  return n === 1 ? 'r1' : n === 2 ? 'r2' : n === 3 ? 'r3' : 'r4';
+}
 function stkRackHtml(map) {
   return rackFramed(function (lv, c, loc) {
-    var st = (map[loc] && map[loc].status) || 'none';
-    var cls = st === 'ok' ? 'stk-ok' : st === 'diff' ? 'stk-diff' : st === 'one' ? 'stk-one' : '';
-    return { cls: cls + (STK.cur === loc ? ' on' : ''), attr: ' data-stk="' + esc(loc) + '"' };
-  }, { cls: 'ck', clickable: true });
+    var k = stkColorKey(map[loc]);
+    return { cls: (k ? 'stk-' + k : '') + (STK.cur === loc ? ' on' : ''), attr: ' data-stk="' + esc(loc) + '"' };
+  }, { cls: 'ck stk-rk', clickable: true });
 }
 
 function stkScan(text) {
@@ -3379,7 +3384,8 @@ function renderStock() {
 
   var roundsHtml = rounds.length ? '<div class="stk-rounds">' + rounds.map(function (r) {
     var showQ = reveal || r.by === userName();
-    return '<div class="stk-r"><span class="stk-rn">ครั้งที่ ' + r.round + '</span>' +
+    var rCls = r.round === 1 ? '' : r.round === 2 ? ' r2' : r.round === 3 ? ' r3' : ' r4';
+    return '<div class="stk-r"><span class="stk-rn' + rCls + '">ครั้งที่ ' + r.round + '</span>' +
       (showQ
         ? '<span class="stk-rq">' + fmtQ(r.qty) + '</span>' + (r.calc ? '<span class="small muted">(' + esc(r.calc) + ')</span>' : '') + (r.note ? '<span class="small muted">· ' + esc(r.note) + '</span>' : '')
         : '<span class="small muted">🔒 ซ่อนยอด (Blind)</span>') +
@@ -3440,8 +3446,8 @@ function renderStock() {
       '<button class="scan-btn" id="stkCam">📷 สแกน</button></div>' +
     '<div class="np-sug ck-sug" id="stkSug"></div>' +
     cardHtml +
-    '<div class="legend"><span><i style="background:var(--green)"></i>ตรงกัน (≥2 ครั้ง)</span><span><i style="background:var(--blue)"></i>นับ 1 ครั้ง</span>' +
-      '<span><i style="background:var(--red)"></i>ยอดไม่ตรง</span><span><i style="background:var(--line)"></i>ยังไม่นับ</span></div>' +
+    '<div class="legend"><span><i style="background:var(--green)"></i>ตรงกัน (จบ)</span><span><i style="background:var(--blue)"></i>ครั้งที่ 1</span>' +
+      '<span><i style="background:#e67e22"></i>ครั้งที่ 2 (ไม่ตรง)</span><span><i style="background:var(--red)"></i>ครั้งที่ 3 (ไม่ตรง)</span><span><i style="background:#8a4fd6"></i>ครั้งที่ 4+</span><span><i style="background:var(--line)"></i>ยังไม่นับ</span></div>' +
     stkRackHtml(map) +
     '<div class="filters">' +
       '<button class="fchip' + (f === 'none' ? ' active' : '') + '" data-stkf="none">⬜ ยังไม่นับ ' + st.none + '</button>' +
@@ -3451,7 +3457,7 @@ function renderStock() {
       '<button class="fchip' + (f === 'all' ? ' active' : '') + '" data-stkf="all">ทั้งหมด</button>' +
     '</div>' +
     '<div id="stkList">' + (list.length ? list.slice(0, 150).map(function (l) {
-      var lp = byLoc[l], li = map[l] || { rounds: [], status: 'none', latest: null };
+      var lp = byLoc[l], li = map[l] || { rounds: [], status: 'none', latest: null }, ck = stkColorKey(li);
       var showListQ = li.latest && (li.status === 'ok' || li.latest.by === userName());
       var rHtml = showListQ
         ? '<b>' + fmtQ(li.latest.qty) + '</b><div class="small muted">' + (li.status === 'ok' ? '✅ ' : li.status === 'diff' ? '⚠️ ' : '1️⃣ ') + li.rounds.length + ' ครั้ง</div>'
@@ -3460,7 +3466,7 @@ function renderStock() {
           : li.status === 'one'
             ? '<span class="small" style="color:var(--blue)"><b>🔒 1 ครั้ง</b></span><div class="small muted">รอนับรอบ 2</div>'
             : '<span class="small muted">—</span>';
-      return '<button class="stk-row ' + li.status + '" data-stkrow="' + esc(l) + '">' +
+      return '<button class="stk-row ' + (ck || 'none') + '" data-stkrow="' + esc(l) + '">' +
         '<div class="l">' + esc(shortLoc(l)) + '</div>' +
         '<div class="m">' + (lp ? '<b>' + esc(lp.code) + '</b> <span class="small muted">' + esc(lp.name) + '</span>' : '<span class="muted">ช่องว่าง</span>') + '</div>' +
         '<div class="r">' + rHtml + '</div></button>';
