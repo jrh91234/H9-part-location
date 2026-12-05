@@ -21,7 +21,7 @@ const STK_SESS_SHEET = 'StockSessions'; // รอบนับสต๊อก (�
 const STK_SESS_HEADERS = ['session_id', 'title', 'status', 'created_by', 'created_at', 'closed_by', 'closed_at', 'note'];
 const STK_CNT_SHEET = 'StockCounts'; // ผลนับสต๊อกแต่ละช่อง (รองรับนับซ้ำครั้งที่ 1, 2, 3, 4... เพื่อยืนยัน)
 // คอลัมน์: ยอดรวม (qty) + แยก กล่อง / ชิ้นต่อกล่อง / เศษ + วิธีคำนวณ (calc) — ชีตรุ่นเก่า (9 คอลัมน์) แปลงให้อัตโนมัติ
-const STK_CNT_HEADERS = ['session_id', 'loc', 'round', 'part_code', 'spec', 'qty', 'boxes (กล่อง)', 'packing_std (ชิ้น/กล่อง)', 'remainder (เศษ)', 'calc (วิธีคำนวณ)', 'by', 'at', 'note'];
+const STK_CNT_HEADERS = ['session_id', 'loc', 'round', 'part_code', 'spec', 'qty', 'boxes (กล่อง)', 'packing_std (ชิ้น/กล่อง)', 'remainder (เศษ)', 'calc (วิธีคำนวณ)', 'by', 'at', 'note', 'unit (หน่วย Kingdee)'];
 const STK_CNT_OLD_HEADERS = ['session_id', 'loc', 'round', 'part_code', 'qty', 'calc', 'by', 'at', 'note'];
 // รูปถ่ายประกอบการนับ: เก็บไฟล์ใน Google Drive (โฟลเดอร์ "H9 Part Location - รูปนับสต๊อก" / รอบนับ) · ชีทเก็บ drive:<fileId>
 // ถ้า Drive ใช้ไม่ได้ (ยังไม่อนุญาต) และรูปเล็กพอ → เก็บเป็น data URL ในชีทแทน (กันรูปหาย)
@@ -481,7 +481,7 @@ function stkCntSheet_() {
     const old = n > 0 ? sh.getRange(2, 1, n, STK_CNT_OLD_HEADERS.length).getValues() : [];
     const rows = old.map(function (r) {
       const c = parseCalc_(r[5]) || {};
-      return [r[0], r[1], r[2], r[3], '', r[4], c.boxes || '', c.per || '', c.rem || '', r[5], r[6], r[7], r[8]];
+      return [r[0], r[1], r[2], r[3], '', r[4], c.boxes || '', c.per || '', c.rem || '', r[5], r[6], r[7], r[8], ''];
     });
     sh.clear();
     sh.getRange(1, 1, 1, STK_CNT_HEADERS.length).setValues([STK_CNT_HEADERS]);
@@ -489,6 +489,8 @@ function stkCntSheet_() {
     sh.getRange(1, 6, sh.getMaxRows(), 4).setNumberFormat('0.###');   // qty / boxes / per_box / remainder เป็นตัวเลข
     if (rows.length) sh.getRange(2, 1, rows.length, STK_CNT_HEADERS.length).setValues(rows);
     sh.setFrozenRows(1);
+  } else if (head.length < STK_CNT_HEADERS.length) {   // เพิ่มคอลัมน์ใหม่ต่อท้าย (เช่น unit)
+    sh.getRange(1, 1, 1, STK_CNT_HEADERS.length).setValues([STK_CNT_HEADERS]);
   }
   return sh;
 }
@@ -627,7 +629,7 @@ function addStockCount(by, sessionId, item) {
     const round = maxR + 1, at = now_();
     const pc = parseCalc_(calc) || {}, num = function (v) { v = Number(v); return isFinite(v) && v > 0 ? v : ''; };
     const boxes = num(item.boxes !== undefined ? item.boxes : pc.boxes), per = num(item.perBox !== undefined ? item.perBox : pc.per), rem = num(item.remainder !== undefined ? item.remainder : pc.rem);
-    sh.appendRow([sessionId, loc, String(round), code, cleanId_(item.spec, 60), qRound, boxes, per, rem, calc, by, at, note]);
+    sh.appendRow([sessionId, loc, String(round), code, cleanId_(item.spec, 60), qRound, boxes, per, rem, calc, by, at, note, cleanId_(item.unit, 12)]);
     let photoErr = '';
     (Array.isArray(item.photos) ? item.photos : item.photo ? [item.photo] : []).slice(0, 3).forEach(function (ph, i) {
       ph = String(ph || '');
