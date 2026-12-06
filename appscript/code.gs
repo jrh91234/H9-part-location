@@ -39,7 +39,7 @@ const API_ACTIONS = { ping: ping, checkPin: checkPin, renameStockCounter: rename
   getPicks: getPicks, pickItem: pickItem, unpickItem: unpickItem, resetPicks: resetPicks,
   getPickStats: getPickStats, getPickDetail: getPickDetail, getPickJobs: getPickJobs, createPickJob: createPickJob, closePickJob: closePickJob,
   getStockSessions: getStockSessions, createStockSession: createStockSession, closeStockSession: closeStockSession, reopenStockSession: reopenStockSession,
-  deleteStockSession: deleteStockSession, getStockCounts: getStockCounts, getStockPhoto: getStockPhoto, checkDrive: checkDrive, addStockCount: addStockCount, deleteStockCount: deleteStockCount };
+  deleteStockSession: deleteStockSession, getStockCounts: getStockCounts, getStockPhoto: getStockPhoto, getStockPhotoLinks: getStockPhotoLinks, checkDrive: checkDrive, addStockCount: addStockCount, deleteStockCount: deleteStockCount };
 
 function doPost(e) {
   let out;
@@ -768,6 +768,20 @@ function getStockPhoto(sessionId, loc, round) {
       const v = String(r[5]), d = v.indexOf('drive:') === 0 ? v.slice(6) : '';
       return { round: Number(r[2]), by: String(r[3]), at: ts_(r[4]), fileId: d, photo: d ? '' : v };
     });
+}
+/** ลิงก์รูปทั้งรอบในครั้งเดียว (ใช้ตอน Export) · ไม่ส่งรูปที่ฝังในชีทกลับไป → เร็วและเบา */
+function getStockPhotoLinks(sessionId) {
+  sessionId = cleanId_(sessionId, 40);
+  requireStockSessionNotDeleted_(readStkSess_(stkSessSheet_()).find(function (r) { return r.id === sessionId; }));
+  const sh = stkPhotoSheet_(), n = sh.getLastRow() - 1, out = {};
+  if (n <= 0) return out;
+  const ids = sh.getRange(2, 1, n, 3).getValues(), ph = sh.getRange(2, 6, n, 1).getValues();
+  ids.forEach(function (r, i) {
+    if (String(r[0]) !== sessionId) return;
+    const v = String(ph[i][0]), d = v.indexOf('drive:') === 0 ? v.slice(6) : '', k = String(r[1]) + '|' + Number(r[2]);
+    (out[k] = out[k] || []).push({ fileId: d, inSheet: !d });
+  });
+  return out;
 }
 // โฟลเดอร์เก็บรูป: สร้างครั้งแรกแล้วจำ ID ไว้ใน Script Properties (STOCK_PHOTO_FOLDER_ID) · แยกโฟลเดอร์ย่อยตามรอบนับ
 function stkPhotoFolder_(sessionId) {

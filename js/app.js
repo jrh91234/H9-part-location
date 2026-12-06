@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261206-0731'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261206-0755'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3187,6 +3187,8 @@ function stkPhotoLinks() {
   stkRowsOf(STK.sid).forEach(function (r) { if (r.photo) locs[r.loc] = 1; });
   var list = Object.keys(locs);
   if (!list.length || !apiUrl()) return Promise.resolve(out);
+  // เรียกครั้งเดียวทั้งรอบ · ถ้า Apps Script ยังเป็นเวอร์ชันเก่า (ไม่รู้จักคำสั่ง) ค่อยถอยไปดึงทีละช่อง
+  return api('getStockPhotoLinks', STK.sid).then(function (r) { return r || out; }, function () { return batch(0); });
   function batch(i) {
     if (i >= list.length) return Promise.resolve(out);
     return Promise.all(list.slice(i, i + 6).map(function (loc) {
@@ -3195,7 +3197,6 @@ function stkPhotoLinks() {
       }, function () { /* ช่องนี้โหลดไม่ได้ → ไม่มีลิงก์ */ });
     })).then(function () { return batch(i + 6); });
   }
-  return batch(0);
 }
 function stkPhotoCell(p, label) {
   if (!p) return '';
@@ -4088,9 +4089,10 @@ function renderStock() {
     btn.onclick = function () {   // ดึงยอดนับ + ยอด Kingdee ล่าสุดก่อน แล้วค่อย Export
       var setDis = function (v) { Array.prototype.forEach.call(document.querySelectorAll('.stk-xlsx'), function (x) { x.disabled = v; }); };
       setDis(true); toast('กำลังดึงยอดนับ + ยอด Kingdee ล่าสุดก่อน Export…', 2000);
-      Promise.all([syncStockCounts().catch(function () {}), loadKd(true).catch(function () {})])
-        .then(function () { return stkPhotoLinks().catch(function () { return {}; }); })
-        .then(function (links) { try { exportStockXlsx(links); } catch (e) { toast('Export ไม่สำเร็จ: ' + e.message, 4000); } setDis(false); });
+      Promise.all([
+        syncStockCounts().catch(function () {}).then(function () { return stkPhotoLinks().catch(function () { return {}; }); }),
+        loadKd(true).catch(function () {})
+      ]).then(function (res) { var links = res[0]; try { exportStockXlsx(links); } catch (e) { toast('Export ไม่สำเร็จ: ' + e.message, 4000); } setDis(false); });
     };
   });
 }
