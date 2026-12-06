@@ -2467,7 +2467,8 @@ function checkUpdate() {
   if (APP_VERSION === 'dev' || !window.fetch) return;
   fetch('version.json?_=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
     if (d && d.version && d.version !== APP_VERSION && $('modal').classList.contains('hidden')) {
-      location.replace(location.pathname + '?v=' + d.version + location.hash);
+      // อยู่โหมดทีวี → โหลดใหม่แล้วกลับเข้าโหมดทีวีต่อ (ไม่เด้งออกไปหน้าปกติ)
+      location.replace(location.pathname + '?v=' + d.version + (typeof TV !== 'undefined' && TV.on ? '&tv=1' : '') + location.hash);
     }
   }).catch(function () {});
 }
@@ -4148,6 +4149,7 @@ function openTv() {
   var el = $('tvView');
   if (!el) { el = document.createElement('div'); el.id = 'tvView'; el.className = 'tv'; document.body.appendChild(el); }
   el.classList.remove('hidden'); document.body.classList.add('tv-on');
+  if (!/[?&]tv=1/.test(location.search)) try { history.replaceState(null, '', location.pathname + '?tv=1' + location.hash); } catch (e) { /* ไม่เป็นไร */ }
   try { if (document.documentElement.requestFullscreen && !document.fullscreenElement) document.documentElement.requestFullscreen().catch(function () {}); } catch (e) { /* ไม่รองรับ */ }
   tvWake();
   renderTv(); tvRefresh();
@@ -4169,6 +4171,14 @@ function tvRefresh() {
     .then(function () { TV.at = Date.now(); renderTv(); }, function () { renderTv(); });
 }
 window.addEventListener('resize', function () { if (TV.on) renderTv(); });
+// เบราว์เซอร์ยอมเข้าเต็มจอเฉพาะตอนมีคนกด → หลุดเต็มจอ (โหลดใหม่/กด Back) แล้วกดปุ่มใดก็ได้บนรีโมท/จอ จะกลับเข้าเต็มจอ
+function tvRefull(e) {
+  if (!TV.on || document.fullscreenElement || !document.documentElement.requestFullscreen) return;
+  if (e && e.target && e.target.closest && e.target.closest('#tvExit')) return;
+  try { document.documentElement.requestFullscreen().catch(function () {}); } catch (x) { /* ไม่รองรับ */ }
+}
+document.addEventListener('click', tvRefull, true);
+document.addEventListener('keydown', function (e) { if (e.key !== 'Escape') tvRefull(e); }, true);
 document.addEventListener('visibilitychange', function () { if (TV.on && document.visibilityState === 'visible') { tvWake(); tvRefresh(); } });
 function renderTv() {
   var el = $('tvView'); if (!el || !TV.on) return;
