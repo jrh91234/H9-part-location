@@ -599,3 +599,8 @@ body.tv-on { overflow: hidden; }
 
 .stk-emptybtn { width: 100%; margin: 6px 0; }
 .stk-emptybtn.active { background: #e8f5e9; border-color: var(--green); color: #1b5e20; font-weight: 700; }
+
+/* 🌐 เลือกภาษา */
+.lang-pick{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:8px 12px}
+.lang-pick .chip{min-width:64px}
+.lang-pick .chip.on{background:#1f5fbf;color:#fff;border-color:#1f5fbf}

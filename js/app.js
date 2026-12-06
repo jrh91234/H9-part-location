@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261206-1329'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261206-1405'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -295,7 +295,7 @@ function render() {
 function openMainMenu() {
   var items = [['search', '🔎', 'ค้นหา'], ['pick', '🧾', 'เบิกพาร์ท'], ['check', '✅', 'ไล่เช็ค'], ['map', '🗂', 'ผัง'],
     ['stock', '📦', 'นับสต๊อก'], ['kd', '📊', 'Kingdee (ยอดคงคลัง)'], ['dash', '📈', 'Dashboard เวลาจัดพาร์ท'], ['settings', '⚙', 'ตั้งค่า (ใส่รหัส)'], ['qr', '🔗', 'QR ลิงก์เข้าแอป'], ['user', '👤', 'เปลี่ยนชื่อผู้ใช้ (' + userName() + ')']];
-  openModal('<h3>☰ เมนู</h3><div class="menu-list">' + items.map(function (m) {
+  openModal('<h3>☰ เมนู</h3>' + (window.I18N ? I18N.pickerHtml() : '') + '<div class="menu-list">' + items.map(function (m) {
     return '<button class="menu-it' + (S.tab === m[0] ? ' on' : '') + '" data-mm="' + m[0] + '"><span>' + m[1] + '</span>' + esc(m[2]) + '</button>';
   }).join('') + '</div><div class="small muted center">v' + esc(APP_VERSION) + '</div><div class="actions"><button class="btn" id="mmClose">ปิด</button></div>');
   $('mmClose').onclick = closeModal;

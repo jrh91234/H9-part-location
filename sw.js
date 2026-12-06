@@ -3,7 +3,7 @@
 //          ใช้สำเนาในเครื่องเฉพาะตอนโหลดจากเน็ตไม่ได้ (ไม่มีเน็ต / เซิร์ฟเวอร์ไม่ตอบ)
 // - ไฟล์ของแอป (หน้าเว็บ / css / js / ข้อมูล) และ ฟอนต์ / ตัวอ่านบาร์โค้ดจาก CDN ใช้หลักการเดียวกัน
 // - Google Apps Script (บันทึก/ซิงค์): ไม่ยุ่ง ให้แอปจัดการคิวรอส่งเอง
-var VERSION = '20261206-1329'; // ตั้งโดย tools/bump-version.py
+var VERSION = '20261206-1405'; // ตั้งโดย tools/bump-version.py
 var CACHE = 'h9pl-' + VERSION;
 var CDN_CACHE = 'h9pl-cdn';
 var PRECACHE = [
@@ -11,6 +11,8 @@ var PRECACHE = [
   'index.html',
   'version.json',
   'css/style.css?v=' + VERSION,
+  'js/i18n-dict.js?v=' + VERSION,
+  'js/i18n.js?v=' + VERSION,
   'js/config.js?v=' + VERSION,
   'js/data.js?v=' + VERSION,
   'js/app.js?v=' + VERSION,
