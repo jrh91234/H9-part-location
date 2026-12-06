@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261206-0345'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261206-0353'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3604,7 +3604,20 @@ function stockProgressHtml() {
       return '<div class="ck-prog stk-progress-pass"><b>' + p.label + '</b> <span class="small muted">' + p.scope + '</span>' +
         '<progress aria-label="ความคืบหน้า' + p.label + '" aria-valuetext="' + p.done + ' จาก ' + p.total + ' ช่อง" value="' + p.done + '" max="' + (p.total || 1) + '"></progress>' +
         '<div class="ck-nums"><span>นับแล้ว <b>' + p.done + '/' + p.total + '</b> ช่อง</span><span>รอนับ <b>' + (p.total - p.done) + '</b> ช่อง</span></div></div>';
-    }).join('') + stkPeopleHtml(map);
+    }).join('') + stkPeopleHtml(map) + stkNoPhotoHtml(map);
+}
+// ช่อง/ครั้งที่ที่บันทึกโดยไม่มีรูปแนบ → แตะเพื่อไปที่ช่องนั้น
+function stkNoPhotoHtml(map) {
+  var list = [];
+  ALL_LOCS.forEach(function (loc) {
+    (map[loc] ? map[loc].rounds : []).forEach(function (r) { if (!r.photo) list.push({ loc: loc, round: r.round || '', by: r.by || '', at: String(r.at || ''), pending: r.pending }); });
+  });
+  var head = '<div class="ck-prog stk-nophoto"><b>📷 บันทึกโดยไม่มีรูปแนบ</b> <span class="small muted">' + list.length + ' รายการ</span>';
+  if (!list.length) return head + '<div class="small muted">ทุกครั้งที่นับมีรูปแนบครบ ✅</div></div>';
+  return head + '<table class="stk-ptable"><thead><tr><th>ช่อง</th><th>ครั้งที่</th><th>คนนับ</th><th>เวลา</th></tr></thead><tbody>' +
+    list.map(function (x) {
+      return '<tr><td><button type="button" class="linkbtn" data-stknp="' + esc(x.loc) + '">📍 ' + esc(shortLoc(x.loc)) + '</button></td><td>' + (x.round || 'รอส่ง') + '</td><td>' + esc(x.by) + '</td><td class="small muted">' + esc(x.at.replace('T', ' ').slice(11, 16)) + '</td></tr>';
+    }).join('') + '</tbody></table></div>';
 }
 // ใครนับไปแล้วกี่ช่อง แยกตามครั้งที่นับ (ครั้งที่ 1 / 2 / 3+)
 function stkPeopleHtml(map) {
@@ -3669,6 +3682,9 @@ function renderStock() {
       (STKS.err ? '<div class="msg err small" role="status">' + esc(STKS.err) + '</div>' : '') +
       (sess ? stockProgressHtml() : '');
     bindStockHeader();
+    Array.prototype.forEach.call(document.querySelectorAll('[data-stknp]'), function (b) {
+      b.onclick = function () { STK.cur = b.getAttribute('data-stknp'); STKS.draft = null; STKS.unlockLoc = ''; STKS.view = 'count'; saveStk(); renderStock(); window.scrollTo(0, 0); };
+    });
     if ($('stkRename')) $('stkRename').onclick = function () {
       var seen = {}, names = [], mp = stkByLoc();
       ALL_LOCS.forEach(function (l) { (mp[l] ? mp[l].rounds : []).forEach(function (r) { var n = String(r.by || '').trim(); if (n && !seen[n.toLowerCase()]) { seen[n.toLowerCase()] = 1; names.push(n); } }); });
