@@ -655,6 +655,10 @@ function addStockCount(by, sessionId, item) {
     requireStockSessionNotDeleted_(sess);
     if (sess.status === 'closed') throw new Error('รอบนับสต๊อกนี้ปิดแล้ว (เปิดรอบใหม่ก่อนบันทึก)');
     const sh = stkCntSheet_(), rows = readStkCnt_(sh, sessionId);
+    // กติกา: 1 คนนับได้ 1 ครั้งต่อช่อง (กันบันทึกซ้ำ / กดซ้ำ / นับซ้ำจากเครื่องอื่น)
+    const me = String(by || '').trim().toLowerCase();
+    const dup = me && rows.filter(function (r) { return r.loc === loc && String(r.by || '').trim().toLowerCase() === me; })[0];
+    if (dup) throw new Error('STK_DUP:' + by + ' นับช่อง ' + loc.replace(/^H9-/, '') + ' ไปแล้ว (ครั้งที่ ' + dup.round + ') — 1 คนนับได้ 1 ครั้งต่อช่อง');
     let maxR = 0;
     rows.forEach(function (r) { if (r.loc === loc && r.round > maxR) maxR = r.round; });
     const round = maxR + 1, at = now_();
