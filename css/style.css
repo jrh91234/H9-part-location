@@ -553,3 +553,4 @@ a.btn { text-decoration: none; color: inherit; display: block; }
 .stk-ptable th:first-child, .stk-ptable td:first-child { text-align: left; white-space: normal; }
 .stk-ptable th { font-weight: 600; color: #6b7280; font-size: 12px; }
 .stk-ptable tr.me td { background: #eef4ff; }
+.eta-wrow { display: flex; align-items: center; gap: 6px; margin: 6px 0; } .eta-wrow input[type=time] { font-size: 16px; padding: 6px; }
