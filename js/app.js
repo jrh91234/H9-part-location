@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261206-0516'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261206-0520'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -469,6 +469,7 @@ function setTab(t) {
   if (t === 'search') loadWhImg().then(function (w) { if (w && w.changed && S.tab === 'search') { w.changed = false; renderResults(); } }, function () {});
   if (t === 'pick') { loadWh().then(function () { if (S.tab === 'pick') renderPick(); }, function () { if (S.tab === 'pick') renderPick(); }); loadWhImg().catch(function () {}); }
   if ((t === 'stock' || t === 'search') && (!KD_NAMES || !Object.keys(KD_NAMES).some(function (k) { return KD_NAMES[k][2]; }))) loadKd(true);   // หน่วยจาก Kingdee ยังไม่มีในเครื่อง → โหลดใหม่
+  if (t === 'stock') loadWhImg().then(function (w) { if (w && w.changed && S.tab === 'stock') { w.changed = false; renderStockIfActive(); } }, function () {}); // รูป Part จาก WH (เหมือนหน้าค้นหา)
   if (t === 'stock') { loadStockSessions().then(function () { if (S.tab === 'stock') renderStock(); }, function () {}); if (STK.sid) syncStockCounts().catch(function () {}); }
 }
 
@@ -3862,7 +3863,8 @@ function renderStock() {
       '<button class="btn sm" id="stkNext">ถัดไป ▶</button>' +
     '</div>' +
     '<div class="stk-part">' + (p
-      ? '<div><b>' + esc(p.code) + '</b>' + (p.spec ? ' <span class="muted">(' + esc(p.spec) + ')</span>' : '') + ' · <span class="tag ' + lnCls(p) + '">Line ' + esc(p.line) + '</span></div><div class="small">' + esc(p.name) + '</div>'
+      ? '<div><b>' + esc(p.code) + '</b>' + (p.spec ? ' <span class="muted">(' + esc(p.spec) + ')</span>' : '') + ' · <span class="tag ' + lnCls(p) + '">Line ' + esc(p.line) + '</span></div><div class="small">' + esc(p.name) + '</div>' +
+        '<div class="stk-imgs">' + detailImgsHtml(p) + '</div>'
       : '<div class="muted">⬜ ช่องว่างในระบบ (ไม่มี Part ผูกไว้)</div>') +
     '</div>' +
     verdictHtml + roundsHtml + formHtml +
