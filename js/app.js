@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261206-0838'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261206-0920'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3426,6 +3426,8 @@ function stkSaveCount(loc, qty, calc, note, pack) {
   var p = byLoc[loc];
   var photos = stkPhotosOf(loc).slice();
   pack = pack || {};
+  var fp = pack && pack.found ? (byCode[pack.found] || { code: pack.found, spec: '' }) : null; // Part ที่เจอจริงไม่ตรงทะเบียน
+  if (fp) p = fp;
   var op = { sid: STK.sid, by: userName(), at: nowLocal(), item: { loc: loc, code: p ? p.code : '', spec: p ? p.spec || '' : '', unit: partUnit(p), qty: qty, calc: calc || '', note: note || '', photos: photos,
     boxes: pack.boxes || '', perBox: pack.perBox || '', remainder: pack.remainder || '' } };
   STKS.photos = null;
@@ -3796,9 +3798,19 @@ function renderStock() {
   var map = stkByLoc(), st = stkStats(map), N = ALL_LOCS.length || 1, pct = Math.round(st.done * 100 / N);
   var qCount = STKQ.filter(function (x) { return x.sid === STK.sid; }).length;
   var f = STK.f || 'none';
+  // Part ที่นับ ≠ Part ที่ลงทะเบียนไว้กับช่อง (หรือช่องว่างแต่นับเจอ Part)
+  var mism = {}, nMism = 0;
+  ALL_LOCS.forEach(function (l) {
+    var lp = byLoc[l], reg = lp ? String(lp.code || '').toUpperCase() : '', bad = [];
+    ((map[l] && map[l].rounds) || []).forEach(function (r) {
+      var c = String(r.code || '').trim().toUpperCase();
+      if (c && c !== reg && bad.indexOf(c) < 0) bad.push(c);
+    });
+    if (bad.length) { mism[l] = bad; nMism++; }
+  });
   var list = ALL_LOCS.filter(function (l) {
     var s = (map[l] && map[l].status) || 'none';
-    return f === 'all' || s === f;
+    return f === 'all' || (f === 'mism' ? !!mism[l] : s === f);
   });
 
   var sessBar = '<div class="stk-sess">' +
@@ -3864,6 +3876,7 @@ function renderStock() {
         '<input id="stkRem" type="number" inputmode="decimal" min="0" placeholder="เศษ">' +
       '</div>' +
       '<input id="stkNote" class="ed-note" type="text" maxlength="200" placeholder="หมายเหตุ (ถ้ามี)" value="' + esc(draft && draft.calc ? draft.calc : '') + '">' +
+      '<input id="stkFound" class="ed-note" type="text" maxlength="40" autocapitalize="characters" spellcheck="false" placeholder="🔀 Part ในช่องไม่ใช่ ' + esc(byLoc[cur] ? byLoc[cur].code : 'ช่องว่าง') + '? พิมพ์รหัส/Spec ที่เจอจริง (ถ้าตรงไม่ต้องใส่)">' +
       '<div class="stk-photos">' + stkPhotosOf(cur).map(function (ph, i) { return '<div class="stk-thumb"><img src="' + ph + '" alt=""><button type="button" data-stkphx="' + i + '" aria-label="ลบรูป">✕</button></div>'; }).join('') +
         (stkPhotosOf(cur).length < 3 ? '<label class="stk-camb">📷 ถ่ายรูปแนบ' + (stkPhotosOf(cur).length ? ' (' + stkPhotosOf(cur).length + '/3)' : '') + '<input type="file" id="stkPhotoIn" accept="image/*" capture="environment" hidden></label><button type="button" class="stk-camb" id="stkPhotoCam">📸 เปิดกล้องถ่าย</button>' : '') + '</div>' +
       '<div class="actions"><button class="btn primary" id="stkSave">💾 บันทึกครั้งที่ ' + nextRound + '</button></div>' +
@@ -3910,6 +3923,7 @@ function renderStock() {
       '<button class="fchip' + (f === 'diff' ? ' active' : '') + '" data-stkf="diff">⚠️ ยอดไม่ตรง ' + st.diff + '</button>' +
       '<button class="fchip' + (f === 'one' ? ' active' : '') + '" data-stkf="one">1️⃣ นับ 1 ครั้ง ' + st.one + '</button>' +
       '<button class="fchip' + (f === 'ok' ? ' active' : '') + '" data-stkf="ok">✅ ยืนยันแล้ว ' + st.ok + '</button>' +
+      '<button class="fchip' + (f === 'mism' ? ' active' : '') + '" data-stkf="mism">🔀 Part ไม่ตรงทะเบียน ' + nMism + '</button>' +
       '<button class="fchip' + (f === 'all' ? ' active' : '') + '" data-stkf="all">ทั้งหมด</button>' +
     '</div>' +
     '<div id="stkList">' + (list.length ? list.slice(0, 150).map(function (l) {
@@ -3921,7 +3935,8 @@ function renderStock() {
           : '🔒 ซ่อนยอด';
         return '<span>นับ ' + esc(r.round) + ' · ' + value + (r.pending ? ' · รอส่ง' : '') + '</span>';
       }).join('') + '</span>' : '';
-      return '<button class="stk-row ' + (ck || 'none') + '" data-stkrow="' + esc(l) + '">' +
+      if (mism[l]) counts += '<div class="stk-mism">🔀 นับได้ Part <b>' + mism[l].map(esc).join(', ') + '</b> · ไม่ตรงกับที่ลงทะเบียน' + (lp ? '' : ' (ช่องนี้ลงทะเบียนเป็นช่องว่าง)') + '</div>';
+      return '<button class="stk-row ' + (ck || 'none') + (mism[l] ? ' mism' : '') + '" data-stkrow="' + esc(l) + '">' +
         '<div class="l">' + esc(shortLoc(l)) + '</div>' +
         '<div class="m">' + (lp ? '<b>' + esc(lp.code) + '</b> <span class="small muted">' + esc(lp.name) + '</span>' : '<span class="muted">ช่องว่าง</span>') + counts + '</div>' +
         '<div class="r small muted">' + rowStatus[li.status] + '</div></button>';
@@ -3996,10 +4011,17 @@ function renderStock() {
       this.disabled = true; // กันกดซ้ำรัวๆ
       var bx = Number($('stkBox').value) || '', pr = Number($('stkPer').value) || '', rm = Number($('stkRem').value) || '';
       var f = (bx && pr ? bx + '×' + pr : '') + (rm ? (bx && pr ? '+' : '') + rm : '');
-      stkSaveCount(cur, Number(raw), f || calcFormula || (draft && draft.calc) || '', $('stkNote').value.trim(), { boxes: bx, perBox: pr, remainder: rm });
+      // Part ที่เจอจริง (ถ้าไม่ตรงกับที่ลงทะเบียน) → รับรหัส Part / Spec / QR คลัง แล้วแปลงเป็นรหัส Part
+      var fr = $('stkFound') ? $('stkFound').value.trim() : '', found = '';
+      if (fr) {
+        var wq = parseWarehouseQr(fr), rs = resolveScan(wq ? wq.code : fr);
+        found = rs && rs.parts && rs.parts.length ? rs.parts[0].code : (wq ? wq.code : fr).toUpperCase();
+        if (byLoc[cur] && found === byLoc[cur].code) found = '';
+      }
+      stkSaveCount(cur, Number(raw), f || calcFormula || (draft && draft.calc) || '', $('stkNote').value.trim(), { boxes: bx, perBox: pr, remainder: rm, found: found });
     };
     $('stkQty').onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); $('stkSave').click(); } };
-    var FK = ['stkQty', 'stkNote', 'stkBox', 'stkPer', 'stkRem'];
+    var FK = ['stkQty', 'stkNote', 'stkBox', 'stkPer', 'stkRem', 'stkFound'];
     var keepForm = function () { var f = {}; FK.forEach(function (k) { f[k] = $(k) ? $(k).value : ''; }); return f; },
       putForm = function (f) { FK.forEach(function (k) { if ($(k)) $(k).value = f[k]; }); };
     function addStkPhoto(f) {
