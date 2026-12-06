@@ -526,6 +526,8 @@ a.btn { text-decoration: none; color: inherit; display: block; }
 .stk-row-counts { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-top: 4px; font-size: 13px; color: var(--muted); }
 .stk-row-counts > span { padding: 2px 6px; border-radius: 6px; background: var(--bg); }
 .stk-row-counts b { color: var(--ink); }
+.stk-mism { margin-top: 4px; padding: 3px 8px; border-radius: 6px; background: #fdecea; color: #b3261e; font-size: 13px; }
+.stk-row.mism { box-shadow: inset 4px 0 0 #d93025; }
 .stk-del { flex: none; border: 1px solid var(--line); background: var(--card); color: var(--red); border-radius: 8px; padding: 4px 8px; font-size: 14px; cursor: pointer; }
 .stk-del:active { background: var(--red-soft); }
 .stk-bay-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin: 10px 0; }
