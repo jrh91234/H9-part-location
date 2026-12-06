@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261206-0341'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261206-0343'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3604,7 +3604,28 @@ function stockProgressHtml() {
       return '<div class="ck-prog stk-progress-pass"><b>' + p.label + '</b> <span class="small muted">' + p.scope + '</span>' +
         '<progress aria-label="ความคืบหน้า' + p.label + '" aria-valuetext="' + p.done + ' จาก ' + p.total + ' ช่อง" value="' + p.done + '" max="' + (p.total || 1) + '"></progress>' +
         '<div class="ck-nums"><span>นับแล้ว <b>' + p.done + '/' + p.total + '</b> ช่อง</span><span>รอนับ <b>' + (p.total - p.done) + '</b> ช่อง</span></div></div>';
-    }).join('');
+    }).join('') + stkPeopleHtml(map);
+}
+// ใครนับไปแล้วกี่ช่อง แยกตามครั้งที่นับ (ครั้งที่ 1 / 2 / 3+)
+function stkPeopleHtml(map) {
+  var P = {};
+  ALL_LOCS.forEach(function (loc) {
+    (map[loc] ? map[loc].rounds : []).forEach(function (r) {
+      var name = String(r.by || '').trim() || '(ไม่ระบุชื่อ)', k = name.toLowerCase();
+      var o = P[k] || (P[k] = { name: name, r1: 0, r2: 0, r3: 0, locs: {}, last: '' });
+      var n = Number(r.round) || 1; if (n === 1) o.r1++; else if (n === 2) o.r2++; else o.r3++;
+      o.locs[loc] = 1; if (String(r.at || '') > o.last) o.last = String(r.at || '');
+    });
+  });
+  var list = Object.keys(P).map(function (k) { var o = P[k]; o.total = Object.keys(o.locs).length; return o; })
+    .sort(function (a, b) { return b.total - a.total || a.name.localeCompare(b.name); });
+  if (!list.length) return '';
+  var me = userName().trim().toLowerCase();
+  return '<div class="ck-prog stk-people"><b>👥 ใครนับไปแล้วกี่ช่อง</b>' +
+    '<table class="stk-ptable"><thead><tr><th>คนนับ</th><th>ครั้งที่ 1</th><th>ครั้งที่ 2</th><th>ครั้งที่ 3+</th><th>รวม</th><th>ล่าสุด</th></tr></thead><tbody>' +
+    list.map(function (o) {
+      return '<tr' + (o.name.toLowerCase() === me ? ' class="me"' : '') + '><td>👤 ' + esc(o.name) + '</td><td>' + o.r1 + '</td><td>' + o.r2 + '</td><td>' + o.r3 + '</td><td><b>' + o.total + '</b></td><td class="small muted">' + esc(String(o.last).replace('T', ' ').slice(11, 16)) + '</td></tr>';
+    }).join('') + '</tbody></table><div class="small muted">นับเป็นจำนวนช่อง (รวมรายการในเครื่องที่รอส่ง)</div></div>';
 }
 
 function renderStock() {

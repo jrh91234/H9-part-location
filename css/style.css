@@ -547,3 +547,9 @@ a.btn { text-decoration: none; color: inherit; display: block; }
 .stk-camb { display: inline-flex; align-items: center; gap: 6px; padding: 10px 14px; border: 1px dashed var(--blue); border-radius: 12px; color: var(--blue); font-weight: 600; background: var(--blue-soft); cursor: pointer; }
 .stk-ph { border: 1px solid var(--line); background: var(--card); border-radius: 8px; padding: 2px 6px; font-size: 14px; }
 .stk-phbig { display: block; max-width: 100%; margin: 8px auto 2px; border-radius: 10px; border: 1px solid var(--line); }
+
+.stk-ptable { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 14px; }
+.stk-ptable th, .stk-ptable td { padding: 6px 4px; border-bottom: 1px solid #e5e7eb; text-align: right; white-space: nowrap; }
+.stk-ptable th:first-child, .stk-ptable td:first-child { text-align: left; white-space: normal; }
+.stk-ptable th { font-weight: 600; color: #6b7280; font-size: 12px; }
+.stk-ptable tr.me td { background: #eef4ff; }
