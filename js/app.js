@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261206-0353'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261206-0414'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3572,6 +3572,29 @@ function bindStockHeader() {
   $('stkSync').onclick = function () { loadStockSessions().then(syncStockCounts).then(renderStockIfActive); };
 }
 
+// ประมาณการเวลาจบจากความเร็วปัจจุบัน: times = เวลา (ms) ของงานที่เสร็จแต่ละชิ้น, remaining = งานที่เหลือ
+// ความเร็ว = งานใน 60 นาทีล่าสุด (ถ้ามี ≥ 3 ชิ้น) ไม่งั้นใช้ตั้งแต่ชิ้นแรกถึงตอนนี้
+function etaCalc(times, remaining) {
+  var now = Date.now(), t = times.filter(function (x) { return x && !isNaN(x) && x <= now + 60000; }).sort(function (a, b) { return a - b; });
+  if (!remaining) return { done: true };
+  if (t.length < 2) return null;
+  var hr = 3600000, recent = t.filter(function (x) { return x >= now - hr; }), rate;
+  if (recent.length >= 3) rate = recent.length; // ชิ้น/ชม. จาก 60 นาทีล่าสุด
+  else { var span = Math.max(now - t[0], 10 * 60000); rate = t.length / (span / hr); }
+  if (!(rate > 0)) return null;
+  return { rate: rate, at: now + remaining / rate * hr, recent: recent.length >= 3 };
+}
+function etaText(e, what, unit) {
+  unit = unit || 'ช่อง';
+  if (!e) return '<span class="muted">⏱ ' + what + ': ข้อมูลยังไม่พอประมาณเวลาจบ</span>';
+  if (e.done) return '✅ ' + what + ': ครบแล้ว';
+  var d = new Date(e.at), now = new Date(), z = function (n) { return ('0' + n).slice(-2); };
+  var mins = Math.round((e.at - now.getTime()) / 60000), dur = mins >= 60 ? Math.floor(mins / 60) + ' ชม. ' + (mins % 60) + ' นาที' : mins + ' นาที';
+  var same = d.toDateString() === now.toDateString();
+  var TH = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+  return '⏱ ' + what + ' คาดว่าจบ <b>' + (same ? '' : d.getDate() + ' ' + TH[d.getMonth()] + ' ') + z(d.getHours()) + ':' + z(d.getMinutes()) + '</b> (อีก ~' + dur + ')' +
+    ' <span class="small muted">· ความเร็ว ' + (Math.round(e.rate * 10) / 10) + ' ' + unit + '/ชม.' + (e.recent ? ' (60 นาทีล่าสุด)' : ' (เฉลี่ยตั้งแต่เริ่ม)') + '</span>';
+}
 function stockProgressHtml() {
   var map = stkByLoc(), stats = stkStats(map);
   var passes = [
@@ -3596,10 +3619,17 @@ function stockProgressHtml() {
   if (apiUrl() && !store('h9pl_stkrows_' + STK.sid) && !queued) {
     return '<div class="msg idle">' + (STKS.err ? 'ยังไม่มีผลนับที่บันทึกไว้ในเครื่อง' : 'กำลังโหลดผลนับ…') + '</div>';
   }
+  var t1 = [], tAll = [], tp = function (a) { return a ? new Date(String(a).replace(' ', 'T')).getTime() : 0; };
+  ALL_LOCS.forEach(function (loc) { map[loc].rounds.forEach(function (r) { var t = tp(r.at); tAll.push(t); if (Number(r.round) === 1) t1.push(t); }); });
+  var N = ALL_LOCS.length, remAll = (N - passes[0].done) + (N - passes[1].done) + (passes[2].total - passes[2].done);
+  var etaHtml = '<div class="ck-prog stk-eta"><div>' + etaText(etaCalc(t1, N - passes[0].done), 'นับ 1 ครบทุกช่อง') + '</div>' +
+    '<div style="margin-top:4px">' + etaText(etaCalc(tAll, remAll), 'ทั้งหมด (นับ 1 + นับ 2 + นับ 3)', 'ครั้ง') + '</div>' +
+    '<div class="small muted">ประมาณจากความเร็วการนับตอนนี้ — ถ้าหยุดพักหรือเปลี่ยนจำนวนคน เวลาจะเปลี่ยนตาม</div></div>';
   return '<div class="ck-prog"><div class="ck-nums"><span>นับอย่างน้อย 1 ครั้ง <b>' + stats.done + '/' + ALL_LOCS.length +
     ' ช่อง</b></span><span>ยืนยันยอดแล้ว <b>' + stats.ok + '</b> ช่อง</span></div>' +
     (queued ? '<div class="small muted">รวมรายการในเครื่องที่รอส่ง ' + queued + ' รายการ</div>' : '') +
     '</div>' +
+    etaHtml +
     passes.map(function (p) {
       return '<div class="ck-prog stk-progress-pass"><b>' + p.label + '</b> <span class="small muted">' + p.scope + '</span>' +
         '<progress aria-label="ความคืบหน้า' + p.label + '" aria-valuetext="' + p.done + ' จาก ' + p.total + ' ช่อง" value="' + p.done + '" max="' + (p.total || 1) + '"></progress>' +
