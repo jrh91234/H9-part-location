@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261206-0800'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261206-0830'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -267,8 +267,11 @@ function openUserMenu() {
   };
 }
 
+// จำหน้าที่เปิดอยู่ (ต่อแท็บเบราว์เซอร์) → กดรีเฟรช/แอปอัปเดตเอง แล้วกลับมาหน้าเดิม
+function saveView() { try { sessionStorage.setItem('h9pl_view', JSON.stringify({ tab: S.tab, stk: STKS.view || '' })); } catch (e) { /* ไม่รองรับ */ } }
 function render() {
   if (!validName(userName())) { renderNameGate(); return; }
+  saveView();
   $('app').innerHTML =
     '<div class="top"><div class="brand">📍 H9 Part Location <span class="ver">v' + esc(APP_VERSION) + '</span></div>' +
       '<span class="chip net hidden" id="netChip"></span>' +
@@ -3562,7 +3565,7 @@ function bindStockHeader() {
     b.onclick = function () {
       var view = b.getAttribute('data-stkview');
       if (STKS.view === view) return;
-      STKS.view = view; renderStock();
+      STKS.view = view; saveView(); renderStock();
       if (view === 'progress') syncStockCounts();
     };
   });
@@ -4105,7 +4108,10 @@ function downloadCsv(name, rows) {
 
 // ลิงก์ตรง: index.html#q=L3-05 หรือ #q=1005QT00456
 var hq = decodeURIComponent((location.hash.match(/[#&]q=([^&]*)/) || [])[1] || '');
-render();
+var lastView = null;
+try { lastView = JSON.parse(sessionStorage.getItem('h9pl_view') || 'null'); } catch (e) { lastView = null; }
+if (lastView && lastView.stk) STKS.view = lastView.stk;
+if (!hq && lastView && lastView.tab && lastView.tab !== 'search' && !/[?&]tv=1/.test(location.search)) setTab(lastView.tab); else render();
 if (hq) handleScan(hq, 'link');
 window.addEventListener('hashchange', function () {
   var q = (location.hash.match(/[#&]q=([^&]*)/) || [])[1];
