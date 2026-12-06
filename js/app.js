@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261206-0422'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261206-0426'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3949,6 +3949,7 @@ function renderStock() {
       var raw = $('stkQty').value.trim();
       if (raw === '' || isNaN(Number(raw)) || Number(raw) < 0) { toast('กรุณาใส่จำนวนที่นับได้', 2500); $('stkQty').focus(); return; }
       if (stkMyRound(cur)) { stkSaveCount(cur, Number(raw), '', ''); return; } // แสดงข้อความบล็อก (คนเดิมนับซ้ำไม่ได้)
+      if (!stkPhotosOf(cur).length) { toast('📷 ต้องถ่ายรูปแนบอย่างน้อย 1 รูปก่อนบันทึก', 3000); var pc = $('stkPhotoCam'); if (pc) pc.focus(); return; }
       STKS.unlockLoc = '';
       this.disabled = true; // กันกดซ้ำรัวๆ
       var bx = Number($('stkBox').value) || '', pr = Number($('stkPer').value) || '', rm = Number($('stkRem').value) || '';
