@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261206-1000'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261206-1059'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3428,6 +3428,7 @@ function stkSaveCount(loc, qty, calc, note, pack) {
   pack = pack || {};
   var fp = pack && pack.found ? (byCode[pack.found] || { code: pack.found, spec: '' }) : null; // Part ที่เจอจริงไม่ตรงทะเบียน
   if (fp) p = fp;
+  if (pack && pack.empty) p = null; // เลือก "ช่องว่าง" → ไม่ผูกรหัส Part
   var op = { sid: STK.sid, by: userName(), at: nowLocal(), item: { loc: loc, code: p ? p.code : '', spec: p ? p.spec || '' : '', unit: partUnit(p), qty: qty, calc: calc || '', note: note || '', photos: photos,
     boxes: pack.boxes || '', perBox: pack.perBox || '', remainder: pack.remainder || '' } };
   STKS.photos = null;
@@ -3805,6 +3806,7 @@ function renderStock() {
     ((map[l] && map[l].rounds) || []).forEach(function (r) {
       var c = String(r.code || '').trim().toUpperCase();
       if (c && c !== reg && bad.indexOf(c) < 0) bad.push(c);
+      else if (!c && reg && Number(r.qty) === 0 && bad.indexOf('(ช่องว่าง)') < 0) bad.push('(ช่องว่าง)');
     });
     if (bad.length) { mism[l] = bad; nMism++; }
   });
@@ -3868,6 +3870,7 @@ function renderStock() {
         '<input id="stkQty" class="stk-qty" type="number" inputmode="decimal" min="0" step="any" placeholder="0" value="' + esc(draft ? draft.qty : '') + '">' +
         '<button type="button" class="stk-zero" id="stkZero">0 (หมด)</button>' +
       '</div>' +
+      '<button type="button" class="btn sm stk-emptybtn" id="stkEmpty" aria-pressed="false">⬜ ช่องว่าง — ไม่มีพาร์ทในช่องนี้</button>' +
       '<div class="stk-calc">' +
         '<input id="stkBox" type="number" inputmode="numeric" min="0" placeholder="กล่อง">' +
         '<span>×</span>' +
@@ -3932,7 +3935,11 @@ function renderStock() {
       var counts = li.rounds.length ? '<span class="stk-row-counts">' + li.rounds.map(function (r, k) {
         return '<span>นับ ' + (k + 1) + ' ✓' + (r.pending ? ' · รอส่ง' : '') + '</span>';
       }).join('') + '</span>' : '';
-      if (mism[l]) counts += '<div class="stk-mism">🔀 นับได้ Part <b>' + mism[l].map(esc).join(', ') + '</b> · ไม่ตรงกับที่ลงทะเบียน' + (lp ? '' : ' (ช่องนี้ลงทะเบียนเป็นช่องว่าง)') + '</div>';
+      if (mism[l]) {
+        var mp = mism[l].filter(function (c) { return c !== '(ช่องว่าง)'; }), me = mism[l].length > mp.length;
+        counts += '<div class="stk-mism">🔀 ' + (mp.length ? 'นับได้ Part <b>' + mp.map(esc).join(', ') + '</b>' : '') + (me ? (mp.length ? ' · ' : '') + 'นับแล้วเป็น<b>ช่องว่าง</b>' : '') +
+          ' · ไม่ตรงกับที่ลงทะเบียน' + (lp ? ' (ทะเบียน: ' + esc(lp.code) + ')' : ' (ช่องนี้ลงทะเบียนเป็นช่องว่าง)') + '</div>';
+      }
       return '<button class="stk-row ' + (ck || 'none') + (mism[l] ? ' mism' : '') + '" data-stkrow="' + esc(l) + '">' +
         '<div class="l">' + esc(shortLoc(l)) + '</div>' +
         '<div class="m">' + (lp ? '<b>' + esc(lp.code) + '</b> <span class="small muted">' + esc(lp.name) + '</span>' : '<span class="muted">ช่องว่าง</span>') + counts + '</div>' +
@@ -3996,7 +4003,16 @@ function renderStock() {
       calcFormula = (bx && pr ? bx + '×' + pr : '') + (rm ? (bx && pr ? '+' : '') + rm : '');
     }
     ['stkBox', 'stkPer', 'stkRem'].forEach(function (id) { $(id).oninput = recalc; });
+    var emptySlot = false;
+    function setEmpty(on) {
+      emptySlot = on; var b = $('stkEmpty'); if (!b) return;
+      b.classList.toggle('active', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      b.textContent = on ? '✅ เลือกแล้ว: ช่องว่าง (กดอีกครั้งเพื่อยกเลิก)' : '⬜ ช่องว่าง — ไม่มีพาร์ทในช่องนี้';
+      if (on) { $('stkQty').value = '0'; $('stkBox').value = $('stkPer').value = $('stkRem').value = ''; calcFormula = ''; if ($('stkFound')) $('stkFound').value = ''; }
+    }
     $('stkZero').onclick = function () { $('stkQty').value = '0'; $('stkBox').value = $('stkPer').value = $('stkRem').value = ''; calcFormula = ''; };
+    $('stkEmpty').onclick = function () { setEmpty(!emptySlot); };
+    ['stkQty', 'stkBox', 'stkPer', 'stkRem', 'stkFound'].forEach(function (id) { if ($(id)) $(id).addEventListener('input', function () { if (emptySlot && !(id === 'stkQty' && this.value === '0')) setEmpty(false); }); });
     $('stkAuto').onchange = function () { STK.auto = this.checked; saveStk(); };
     $('stkSave').onclick = function () {
       if (this.disabled) return;
@@ -4014,6 +4030,11 @@ function renderStock() {
         var wq = parseWarehouseQr(fr), rs = resolveScan(wq ? wq.code : fr);
         found = rs && rs.parts && rs.parts.length ? rs.parts[0].code : (wq ? wq.code : fr).toUpperCase();
         if (byLoc[cur] && found === byLoc[cur].code) found = '';
+      }
+      if (emptySlot) { // ช่องว่าง: ยอด 0 ไม่ผูกรหัส Part · ใส่หมายเหตุให้รู้
+        var nt = $('stkNote').value.trim();
+        stkSaveCount(cur, 0, '', nt ? 'ช่องว่าง · ' + nt : 'ช่องว่าง (ไม่มีพาร์ท)', { empty: true });
+        return;
       }
       stkSaveCount(cur, Number(raw), f || calcFormula || (draft && draft.calc) || '', $('stkNote').value.trim(), { boxes: bx, perBox: pr, remainder: rm, found: found });
     };
