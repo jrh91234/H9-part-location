@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261206-1225'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261206-1229'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -2466,7 +2466,7 @@ function setupCamTools(track) {
 function checkUpdate() {
   if (APP_VERSION === 'dev' || !window.fetch) return;
   fetch('version.json?_=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
-    if (d && d.version && d.version !== APP_VERSION && $('modal').classList.contains('hidden')) {
+    if (d && d.version && d.version !== APP_VERSION && $('modal').classList.contains('hidden') && !(typeof stkDirty === 'function' && stkDirty())) {
       // อยู่โหมดทีวี → โหลดใหม่แล้วกลับเข้าโหมดทีวีต่อ (ไม่เด้งออกไปหน้าปกติ)
       location.replace(location.pathname + '?v=' + d.version + (typeof TV !== 'undefined' && TV.on ? '&tv=1' : '') + location.hash);
     }
@@ -3265,7 +3265,7 @@ function setStockSessions(list) {
   STK_SESS = list || []; jset('h9pl_stksess', STK_SESS);
   if (stkCurSess()) return;
   STK.sid = STK_SESS.length ? STK_SESS[0].id : '';
-  STKS.draft = null; STKS.unlockLoc = ''; STKS.photos = null; STKS.at = 0;
+  STKS.draft = null; STKS.unlockLoc = ''; STKS.photos = null; STKS.at = 0; stkFormClear();
   saveStk();
 }
 
@@ -3345,6 +3345,26 @@ setInterval(function () {
 
 // 📷 รูปประกอบการนับ (ต่อช่อง สูงสุด 3 รูป) — ย่อในเครื่องเป็น JPEG ไม่เกิน ~33 KB/รูป ก่อนส่งขึ้นชีท
 function stkPhotosOf(loc) { return STKS.photos && STKS.photos.loc === loc ? STKS.photos.list : []; }
+// ค่าที่กรอกในฟอร์มนับ (ยังไม่บันทึก) — เก็บไว้ให้รอดการวาดหน้าใหม่ (sync ทุก 10 วิ / ถ่ายรูป / อัปเดตแอป)
+var STK_FK = ['stkQty', 'stkNote', 'stkBox', 'stkPer', 'stkRem', 'stkFound'];
+try { STKS.form = JSON.parse(sessionStorage.getItem('h9pl_stkform') || 'null'); STKS.photos = JSON.parse(sessionStorage.getItem('h9pl_stkph') || 'null'); } catch (e) { /* ไม่มี */ }
+function stkKeepPhotos() { try { if (STKS.photos && STKS.photos.list.length) sessionStorage.setItem('h9pl_stkph', JSON.stringify(STKS.photos)); else sessionStorage.removeItem('h9pl_stkph'); } catch (e) { /* เต็ม */ } }
+function stkFormSave(extra) {
+  if (!$('stkQty')) return;
+  var f = { loc: STK.cur, v: {}, empty: !!(STKS.form && STKS.form.loc === STK.cur && STKS.form.empty), calc: STKS.form && STKS.form.loc === STK.cur ? STKS.form.calc || '' : '' };
+  STK_FK.forEach(function (k) { f.v[k] = $(k) ? $(k).value : ''; });
+  if (extra) for (var k in extra) f[k] = extra[k];
+  STKS.form = f;
+  try { sessionStorage.setItem('h9pl_stkform', JSON.stringify(f)); } catch (e) { /* โหมดส่วนตัว */ }
+}
+function stkFormClear() { STKS.form = null; try { sessionStorage.removeItem('h9pl_stkform'); sessionStorage.removeItem('h9pl_stkph'); } catch (e) { /* */ } }
+// มีค่าที่กรอกค้างอยู่ → ห้ามรีโหลดหน้าเพื่ออัปเดตแอป
+function stkDirty() {
+  if (S.tab !== 'stock' || !$('stkQty')) return false;
+  if (stkPhotosOf(STK.cur).length) return true;
+  return STK_FK.some(function (k) { return $(k) && String($(k).value).trim() !== ''; });
+}
+document.addEventListener('input', function (e) { if (e.target && STK_FK.indexOf(e.target.id) >= 0) stkFormSave(); });
 // กล้องถ่ายรูปในแอป (getUserMedia) — ใช้เมื่อ <input capture> เปิดกล้องไม่ได้ · onPhoto(File)
 function openPhotoCamera(onPhoto) {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -3431,7 +3451,7 @@ function stkSaveCount(loc, qty, calc, note, pack) {
   if (pack && pack.empty) p = null; // เลือก "ช่องว่าง" → ไม่ผูกรหัส Part
   var op = { sid: STK.sid, by: userName(), at: nowLocal(), item: { loc: loc, code: p ? p.code : '', spec: p ? p.spec || '' : '', unit: partUnit(p), qty: qty, calc: calc || '', note: note || '', photos: photos,
     boxes: pack.boxes || '', perBox: pack.perBox || '', remainder: pack.remainder || '' } };
-  STKS.photos = null;
+  STKS.photos = null; stkFormClear();
   if (apiUrl()) {
     STKQ.push(op); jset('h9pl_stockq', STKQ);
     syncStockCounts().then(function () { if (S.tab === 'stock') renderStock(); }, function () {});
@@ -3553,6 +3573,7 @@ function stkScan(text) {
     var newQ = Math.round((curQ + addQ) * 1000) / 1000;
     var calc = (sameSlot && STKS.draft && STKS.draft.calc ? STKS.draft.calc + '+' : '') + wq.qty;
     STKS.draft = { loc: p.loc, qty: String(newQ), calc: calc };
+    if (STKS.form && STKS.form.loc === p.loc && STKS.form.v) { STKS.form.v.stkQty = String(newQ); STKS.form.v.stkNote = calc; STKS.form.empty = false; }
     toast('+' + wq.qty + ' จากป้ายกล่อง → รวม ' + fmtQ(newQ));
   } else if (!sameSlot) {
     STKS.draft = null;
@@ -4015,6 +4036,7 @@ function renderStock() {
       var tot = (bx || 0) * (pr || 0) + (rm || 0);
       $('stkQty').value = Math.round(tot * 1000) / 1000;
       calcFormula = (bx && pr ? bx + '×' + pr : '') + (rm ? (bx && pr ? '+' : '') + rm : '');
+      stkFormSave({ calc: calcFormula });
     }
     ['stkBox', 'stkPer', 'stkRem'].forEach(function (id) { $(id).oninput = recalc; });
     var emptySlot = false;
@@ -4023,8 +4045,12 @@ function renderStock() {
       b.classList.toggle('active', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
       b.textContent = on ? '✅ เลือกแล้ว: ช่องว่าง (กดอีกครั้งเพื่อยกเลิก)' : '⬜ ช่องว่าง — ไม่มีพาร์ทในช่องนี้';
       if (on) { $('stkQty').value = '0'; $('stkBox').value = $('stkPer').value = $('stkRem').value = ''; calcFormula = ''; if ($('stkFound')) $('stkFound').value = ''; }
+      stkFormSave({ empty: on, calc: calcFormula });
     }
-    $('stkZero').onclick = function () { $('stkQty').value = '0'; $('stkBox').value = $('stkPer').value = $('stkRem').value = ''; calcFormula = ''; };
+    $('stkZero').onclick = function () { $('stkQty').value = '0'; $('stkBox').value = $('stkPer').value = $('stkRem').value = ''; calcFormula = ''; stkFormSave({ calc: '' }); };
+    // คืนค่าที่กรอกค้างไว้ของช่องนี้ (หลังหน้าถูกวาดใหม่) · ย้ายไปช่องอื่น → ทิ้ง
+    if (STKS.form && STKS.form.loc === cur) { var sf = STKS.form; STK_FK.forEach(function (k) { if ($(k) && sf.v && sf.v[k] != null) $(k).value = sf.v[k]; }); calcFormula = sf.calc || ''; if (sf.empty) setEmpty(true); }
+    else if (STKS.form) stkFormClear();
     $('stkEmpty').onclick = function () { setEmpty(!emptySlot); };
     ['stkQty', 'stkBox', 'stkPer', 'stkRem', 'stkFound'].forEach(function (id) { if ($(id)) $(id).addEventListener('input', function () { if (emptySlot && !(id === 'stkQty' && this.value === '0')) setEmpty(false); }); });
     $('stkAuto').onchange = function () { STK.auto = this.checked; saveStk(); };
@@ -4061,7 +4087,7 @@ function renderStock() {
       toast('กำลังย่อรูป…', 1200);
       shrinkPhoto(f).then(function (d) {
         if (!STKS.photos || STKS.photos.loc !== cur) STKS.photos = { loc: cur, list: [] };
-        STKS.photos.list.push(d); renderStock(); putForm(kept);
+        STKS.photos.list.push(d); stkKeepPhotos(); renderStock(); putForm(kept);
       }, function (e) { toast('แนบรูปไม่ได้: ' + e.message, 3000); });
     }
     // Android บางรุ่น/บางเบราว์เซอร์ไม่เปิดกล้องจาก <input capture> (ให้เลือกไฟล์อย่างเดียว) → เปิดกล้องในแอปเองด้วย getUserMedia
@@ -4071,11 +4097,11 @@ function renderStock() {
       toast('กำลังย่อรูป…', 1200);
       shrinkPhoto(f).then(function (d) {
         if (!STKS.photos || STKS.photos.loc !== cur) STKS.photos = { loc: cur, list: [] };
-        STKS.photos.list.push(d); renderStock(); putForm(kept);
+        STKS.photos.list.push(d); stkKeepPhotos(); renderStock(); putForm(kept);
       }, function (e) { toast('แนบรูปไม่ได้: ' + e.message, 3000); });
     };
     Array.prototype.forEach.call(document.querySelectorAll('[data-stkphx]'), function (b) {
-      b.onclick = function () { var kept = keepForm(); STKS.photos.list.splice(+b.getAttribute('data-stkphx'), 1); renderStock(); putForm(kept); };
+      b.onclick = function () { var kept = keepForm(); STKS.photos.list.splice(+b.getAttribute('data-stkphx'), 1); stkKeepPhotos(); renderStock(); putForm(kept); };
     });
   }
 
