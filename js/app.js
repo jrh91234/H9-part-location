@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261205-1906'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261206-0125'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3326,6 +3326,39 @@ setInterval(function () {
 
 // 📷 รูปประกอบการนับ (ต่อช่อง สูงสุด 3 รูป) — ย่อในเครื่องเป็น JPEG ไม่เกิน ~33 KB/รูป ก่อนส่งขึ้นชีท
 function stkPhotosOf(loc) { return STKS.photos && STKS.photos.loc === loc ? STKS.photos.list : []; }
+// กล้องถ่ายรูปในแอป (getUserMedia) — ใช้เมื่อ <input capture> เปิดกล้องไม่ได้ · onPhoto(File)
+function openPhotoCamera(onPhoto) {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    toast('เบราว์เซอร์นี้เปิดกล้องไม่ได้ (ต้องเปิดผ่าน https) — ใช้ปุ่ม "ถ่ายรูปแนบ" เลือกไฟล์แทน', 4000); return;
+  }
+  openModal('<h3>📸 ถ่ายรูป</h3><div class="cam-wrap" id="camWrap"><video id="pcV" playsinline muted autoplay></video></div>' +
+    '<p class="center small" id="pcHint">กำลังเปิดกล้อง…</p>' +
+    '<div class="actions"><button class="btn primary" id="pcShot" disabled>📸 ถ่าย</button><button class="btn" id="pcClose">ปิด</button></div>');
+  var video = $('pcV'), stream = null, closed = false;
+  function stop() { closed = true; if (stream) stream.getTracks().forEach(function (t) { t.stop(); }); }
+  onModalClose = stop;
+  $('pcClose').onclick = closeModal;
+  navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false }).then(function (st) {
+    stream = st; if (closed) { stop(); return; }
+    video.srcObject = st;
+    return video.play().then(function () {
+      $('pcHint').textContent = 'เล็งให้เห็นของชัด แล้วกด "ถ่าย"';
+      $('pcShot').disabled = false;
+      $('pcShot').onclick = function () {
+        var c = document.createElement('canvas'); c.width = video.videoWidth; c.height = video.videoHeight;
+        c.getContext('2d').drawImage(video, 0, 0, c.width, c.height);
+        c.toBlob(function (b) {
+          if (!b) { toast('ถ่ายรูปไม่สำเร็จ ลองใหม่'); return; }
+          closeModal();
+          onPhoto(new File([b], 'photo.jpg', { type: 'image/jpeg' }));
+        }, 'image/jpeg', 0.9);
+      };
+    });
+  }).catch(function (err) {
+    var h = $('pcHint'); if (h) h.innerHTML = '<span class="err-text">เปิดกล้องไม่ได้: ' + esc(err && err.name === 'NotAllowedError' ? 'ยังไม่ได้อนุญาตกล้อง — เปิดสิทธิ์กล้องให้เบราว์เซอร์ในตั้งค่ามือถือ' : (err && err.message) || 'ไม่ทราบสาเหตุ') + '</span>';
+  });
+}
+
 function shrinkPhoto(file) {
   return new Promise(function (ok, bad) {
     var url = URL.createObjectURL(file), img = new Image();
@@ -3655,7 +3688,7 @@ function renderStock() {
       '</div>' +
       '<input id="stkNote" class="ed-note" type="text" maxlength="200" placeholder="หมายเหตุ (ถ้ามี)" value="' + esc(draft && draft.calc ? draft.calc : '') + '">' +
       '<div class="stk-photos">' + stkPhotosOf(cur).map(function (ph, i) { return '<div class="stk-thumb"><img src="' + ph + '" alt=""><button type="button" data-stkphx="' + i + '" aria-label="ลบรูป">✕</button></div>'; }).join('') +
-        (stkPhotosOf(cur).length < 3 ? '<label class="stk-camb">📷 ถ่ายรูปแนบ' + (stkPhotosOf(cur).length ? ' (' + stkPhotosOf(cur).length + '/3)' : '') + '<input type="file" id="stkPhotoIn" accept="image/*" capture="environment" hidden></label>' : '') + '</div>' +
+        (stkPhotosOf(cur).length < 3 ? '<label class="stk-camb">📷 ถ่ายรูปแนบ' + (stkPhotosOf(cur).length ? ' (' + stkPhotosOf(cur).length + '/3)' : '') + '<input type="file" id="stkPhotoIn" accept="image/*" capture="environment" hidden></label><button type="button" class="stk-camb" id="stkPhotoCam">📸 เปิดกล้องถ่าย</button>' : '') + '</div>' +
       '<div class="actions"><button class="btn primary" id="stkSave">💾 บันทึกครั้งที่ ' + nextRound + '</button></div>' +
       '<label class="stk-auto"><input type="checkbox" id="stkAuto"' + (STK.auto ? ' checked' : '') + '> บันทึกแล้วไปช่องถัดไปอัตโนมัติ</label>';
   }
@@ -3787,6 +3820,16 @@ function renderStock() {
     var FK = ['stkQty', 'stkNote', 'stkBox', 'stkPer', 'stkRem'];
     var keepForm = function () { var f = {}; FK.forEach(function (k) { f[k] = $(k) ? $(k).value : ''; }); return f; },
       putForm = function (f) { FK.forEach(function (k) { if ($(k)) $(k).value = f[k]; }); };
+    function addStkPhoto(f) {
+      var kept = keepForm(); if (!f) return;
+      toast('กำลังย่อรูป…', 1200);
+      shrinkPhoto(f).then(function (d) {
+        if (!STKS.photos || STKS.photos.loc !== cur) STKS.photos = { loc: cur, list: [] };
+        STKS.photos.list.push(d); renderStock(); putForm(kept);
+      }, function (e) { toast('แนบรูปไม่ได้: ' + e.message, 3000); });
+    }
+    // Android บางรุ่น/บางเบราว์เซอร์ไม่เปิดกล้องจาก <input capture> (ให้เลือกไฟล์อย่างเดียว) → เปิดกล้องในแอปเองด้วย getUserMedia
+    if ($('stkPhotoCam')) $('stkPhotoCam').onclick = function () { var kept = keepForm(); openPhotoCamera(function (f) { renderStock(); putForm(kept); addStkPhoto(f); }); };
     if ($('stkPhotoIn')) $('stkPhotoIn').onchange = function () {
       var f = this.files && this.files[0], kept = keepForm(); if (!f) return;
       toast('กำลังย่อรูป…', 1200);
