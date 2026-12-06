@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261206-0520'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261206-0725'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3792,6 +3792,7 @@ function renderStock() {
     stockSessionSelect() + '<button class="btn sm primary" id="stkNewS">➕ รอบใหม่</button>' + refresh +
     (sess ? '<button class="btn sm" id="stkToggleS">' + (sess.status === 'closed' ? '🔓 เปิดรอบ' : '🔒 ปิดรอบ') + '</button>' : '') +
     (sess ? '<button class="btn sm primary stk-xlsx" aria-label="Export Excel">⬇️ Export Excel</button>' : '') +
+    (sess ? '<button type="button" class="btn sm" id="stkTv">📺 โหมดทีวี</button>' : '') +
     (sess ? '<button type="button" class="btn sm danger" id="stkDeleteS">ลบรอบ</button>' : '') +
   '</div>';
 
@@ -3918,6 +3919,7 @@ function renderStock() {
   bindStockHeader();
   $('stkNewS').onclick = openNewStockSession;
   $('stkDeleteS').onclick = function () { openDeleteStockSession(sess); };
+  if ($('stkTv')) $('stkTv').onclick = openTv;
 
   if ($('stkToggleS')) $('stkToggleS').onclick = function () {
     var act = sess.status === 'closed' ? 'reopenStockSession' : 'closeStockSession';
@@ -4127,6 +4129,91 @@ if ('serviceWorker' in navigator && /^(https:|http:\/\/localhost)/.test(location
     }, 4000);
   });
 }
+// ======================= โหมดทีวี: ผังนับสต๊อกเต็มจอ (แสดงผลอย่างเดียว · อัปเดตเอง) =======================
+// เปิดจากปุ่ม 📺 ในหน้าไล่เช็ค หรือลิงก์ ...?tv=1 (ตั้งเป็นหน้าแรกของทีวีได้)
+var TV = { on: false, timer: null, clock: null, lock: null, at: 0 };
+function tvWake() { try { if (navigator.wakeLock) navigator.wakeLock.request('screen').then(function (l) { TV.lock = l; }, function () {}); } catch (e) { /* ไม่รองรับ */ } }
+function openTv() {
+  TV.on = true;
+  var el = $('tvView');
+  if (!el) { el = document.createElement('div'); el.id = 'tvView'; el.className = 'tv'; document.body.appendChild(el); }
+  el.classList.remove('hidden'); document.body.classList.add('tv-on');
+  try { if (document.documentElement.requestFullscreen && !document.fullscreenElement) document.documentElement.requestFullscreen().catch(function () {}); } catch (e) { /* ไม่รองรับ */ }
+  tvWake();
+  renderTv(); tvRefresh();
+  clearInterval(TV.timer); TV.timer = setInterval(tvRefresh, 45000);
+  clearInterval(TV.clock); TV.clock = setInterval(function () { if ($('tvClock')) $('tvClock').textContent = new Date().toTimeString().slice(0, 5); }, 15000);
+}
+function closeTv() {
+  TV.on = false; clearInterval(TV.timer); clearInterval(TV.clock);
+  var el = $('tvView'); if (el) el.classList.add('hidden'); document.body.classList.remove('tv-on');
+  try { if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen(); } catch (e) { /* ไม่รองรับ */ }
+  try { if (TV.lock) TV.lock.release(); } catch (e) { /* ปล่อยแล้ว */ }
+  TV.lock = null;
+  if (/[?&]tv=1/.test(location.search)) history.replaceState(null, '', location.pathname);
+  renderStockIfActive();
+}
+function tvRefresh() {
+  if (!TV.on) return;
+  loadStockSessions().catch(function () {}).then(function () { return syncStockCounts(); })
+    .then(function () { TV.at = Date.now(); renderTv(); }, function () { renderTv(); });
+}
+window.addEventListener('resize', function () { if (TV.on) renderTv(); });
+document.addEventListener('visibilitychange', function () { if (TV.on && document.visibilityState === 'visible') { tvWake(); tvRefresh(); } });
+function renderTv() {
+  var el = $('tvView'); if (!el || !TV.on) return;
+  var sess = stkCurSess(), map = stkByLoc(), st = stkStats(map), N = ALL_LOCS.length || 1, pct = Math.round(st.done * 100 / N);
+  var now = Date.now(), tp = function (a) { return a ? new Date(String(a).replace(' ', 'T')).getTime() : 0; };
+  // ETA: นับ 1 ครบ + ทั้งหมด (สูตรเดียวกับหน้าความคืบหน้า) · ช่องที่เพิ่งนับใน 5 นาที
+  var t1 = [], tAll = [], p1 = 0, p2 = 0, p3t = 0, p3d = 0, fresh = {};
+  ALL_LOCS.forEach(function (loc) {
+    var rs = map[loc] ? map[loc].rounds : [], f = null, s2 = null;
+    rs.forEach(function (r) {
+      var t = tp(r.at); tAll.push(t);
+      if (Number(r.round) === 1) { t1.push(t); f = r; }
+      if (Number(r.round) === 2) s2 = r;
+      if ((t && now - t < 5 * 60000) || r.pending) fresh[loc] = 1;
+    });
+    if (!f) return; p1++; if (!s2) return; p2++;
+    if (stkSameQty(f, s2)) return; p3t++; if (rs.some(function (r) { return Number(r.round) === 3; })) p3d++;
+  });
+  var remAll = (N - p1) + (N - p2) + (p3t - p3d);
+  var P = {};
+  ALL_LOCS.forEach(function (loc) {
+    (map[loc] ? map[loc].rounds : []).forEach(function (r) {
+      var n = String(r.by || '').trim() || '-', k = n.toLowerCase(), o = P[k] || (P[k] = { name: n, n: 0, last: '' });
+      o.n++; if (String(r.at || '') > o.last) o.last = String(r.at || '');
+    });
+  });
+  var ppl = Object.keys(P).map(function (k) { return P[k]; }).sort(function (a, b) { return b.n - a.n; }).slice(0, 10);
+  var rack = rackFramed(function (lv, c, loc) {
+    var info = map[loc], k = stkColorKey(info), n = info && info.rounds ? info.rounds.length : 0;
+    return { cls: (k ? 'stk-' + k : '') + (fresh[loc] ? ' tv-new' : ''), html: n ? String(n) : '' };
+  }, { cls: 'ck stk-rk tv-rk' });
+  el.innerHTML =
+    '<div class="tv-top">' +
+      '<div class="tv-title">📋 นับสต๊อก H9' + (sess ? '<br><b>' + esc(sess.title || sess.id) + '</b>' : '') + '</div>' +
+      '<div class="tv-pct"><div class="tv-big">' + st.done + '<small>/' + ALL_LOCS.length + ' ช่อง</small> <span>' + pct + '%</span></div>' +
+        '<div class="ck-bar tv-bar"><i class="ok" style="width:' + (st.ok * 100 / N) + '%"></i><i class="one" style="width:' + (st.one * 100 / N) + '%"></i><i class="ng" style="width:' + (st.diff * 100 / N) + '%"></i></div></div>' +
+      '<div class="tv-chips"><span>✅ ยืนยันแล้ว <b>' + st.ok + '</b></span><span>1️⃣ นับ 1 ครั้ง <b>' + st.one + '</b></span><span>⚠️ ไม่ตรง <b>' + st.diff + '</b></span><span>⬜ ยังไม่นับ <b>' + st.none + '</b></span></div>' +
+      '<div class="tv-clock"><span id="tvClock">' + new Date().toTimeString().slice(0, 5) + '</span><button type="button" class="btn sm" id="tvExit">✕ ออก</button></div>' +
+    '</div>' +
+    '<div class="tv-body"><div class="tv-map" id="tvMap">' +
+      '<div class="legend tv-legend"><span><i style="background:var(--green)"></i>ตรงกัน (จบ)</span><span><i style="background:var(--blue)"></i>ครั้งที่ 1</span><span><i style="background:#e67e22"></i>ครั้งที่ 2 (ไม่ตรง)</span><span><i style="background:var(--red)"></i>ครั้งที่ 3 (ไม่ตรง)</span><span><i style="background:#8a4fd6"></i>ครั้งที่ 4+</span><span><i style="background:var(--line)"></i>ยังไม่นับ</span><span><i class="tv-new-dot"></i>เพิ่งนับ (5 นาที)</span></div>' +
+      rack + '</div>' +
+      '<div class="tv-side">' +
+        '<div class="tv-card"><b>⏱ คาดว่าจะจบ</b><div>' + etaText(etaCalc(t1, N - p1), 'นับ 1 ครบทุกช่อง') + '</div><div>' + etaText(etaCalc(tAll, remAll), 'ทั้งหมด', 'ครั้ง') + '</div></div>' +
+        '<div class="tv-card"><b>👥 ใครนับไปกี่ครั้ง</b><table class="stk-ptable">' + (ppl.length ? ppl.map(function (o, i) {
+          return '<tr><td>' + (i + 1) + '. ' + esc(o.name) + '</td><td><b>' + o.n + '</b></td><td class="muted">' + esc(o.last.replace('T', ' ').slice(11, 16)) + '</td></tr>';
+        }).join('') : '<tr><td class="muted">ยังไม่มี</td></tr>') + '</table></div>' +
+        '<div class="tv-upd small muted">อัปเดตเองทุก 45 วินาที' + (TV.at ? ' · ล่าสุด ' + new Date(TV.at).toTimeString().slice(0, 5) : '') + (STKS.err ? '<br><span style="color:var(--red)">' + esc(STKS.err) + '</span>' : '') + '</div>' +
+      '</div></div>';
+  $('tvExit').onclick = closeTv;
+  // ขยายผังให้เต็มความสูงที่เหลือ: 8 ชั้น + เลขช่อง/ทางเดิน/ป้ายล็อก
+  var mp = $('tvMap'), avail = window.innerHeight - mp.getBoundingClientRect().top - 16;
+  mp.style.setProperty('--tvrh', Math.max(14, Math.min(90, Math.floor((avail - 160) / 8.6))) + 'px');
+}
+if (/[?&]tv=1/.test(location.search)) setTimeout(function () { setTab('stock'); openTv(); }, 600);
 setInterval(checkUpdate, 5 * 60 * 1000);
 checkUpdate();
 })();
