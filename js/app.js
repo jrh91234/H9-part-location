@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261206-0731'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261206-0759'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3659,17 +3659,16 @@ function stockProgressHtml() {
     { label: 'นับ 3', scope: 'ช่องที่ยอดนับ 1 และ 2 ไม่ตรงกัน', done: 0, total: 0 }
   ];
   ALL_LOCS.forEach(function (loc) {
-    var rounds = map[loc].rounds;
-    var first = rounds.find(function (r) { return Number(r.round) === 1; });
+    // นับตามลำดับครั้งที่เหลืออยู่จริง (เลขรอบอาจข้ามได้ถ้ามีการลบ) → ตรงกับตัวเลขบนผัง
+    var rounds = map[loc].rounds, first = rounds[0], second = rounds[1];
     if (!first) return;
     passes[0].done++;
     passes[1].total++;
-    var second = rounds.find(function (r) { return Number(r.round) === 2; });
     if (!second) return;
     passes[1].done++;
     if (stkSameQty(first, second)) return;
     passes[2].total++;
-    if (rounds.some(function (r) { return Number(r.round) === 3; })) passes[2].done++;
+    if (rounds.length >= 3) passes[2].done++;
   });
   var queued = STKQ.filter(function (op) { return op.sid === STK.sid; }).length;
   if (apiUrl() && !store('h9pl_stkrows_' + STK.sid) && !queued) {
@@ -3712,7 +3711,7 @@ function stkPeopleHtml(map) {
     (map[loc] ? map[loc].rounds : []).forEach(function (r) {
       var name = String(r.by || '').trim() || '(ไม่ระบุชื่อ)', k = name.toLowerCase();
       var o = P[k] || (P[k] = { name: name, r1: 0, r2: 0, r3: 0, locs: {}, last: '' });
-      var n = Number(r.round) || 1; if (n === 1) o.r1++; else if (n === 2) o.r2++; else o.r3++;
+      var n = map[loc].rounds.indexOf(r) + 1; if (n === 1) o.r1++; else if (n === 2) o.r2++; else o.r3++;
       o.locs[loc] = 1; if (String(r.at || '') > o.last) o.last = String(r.at || '');
     });
   });
@@ -3890,7 +3889,7 @@ function renderStock() {
     '<div class="np-sug ck-sug" id="stkSug"></div>' +
     cardHtml +
     '<div class="legend"><span><i style="background:var(--green)"></i>ตรงกัน (จบ)</span><span><i style="background:var(--blue)"></i>ครั้งที่ 1</span>' +
-      '<span><i style="background:#e67e22"></i>ครั้งที่ 2 (ไม่ตรง)</span><span><i style="background:var(--red)"></i>ครั้งที่ 3 (ไม่ตรง)</span><span><i style="background:#8a4fd6"></i>ครั้งที่ 4+</span><span><i style="background:var(--line)"></i>ยังไม่นับ</span></div>' +
+      '<span><i style="background:#e67e22"></i>นับ 2 ไม่ตรง → รอนับ 3</span><span><i style="background:var(--red)"></i>นับ 3 แล้วยังไม่ตรง</span><span><i style="background:#8a4fd6"></i>ครั้งที่ 4+</span><span><i style="background:var(--line)"></i>ยังไม่นับ</span></div>' +
     stkRackHtml(map) +
     '<div class="filters">' +
       '<button class="fchip' + (f === 'none' ? ' active' : '') + '" data-stkf="none">⬜ ยังไม่นับ ' + st.none + '</button>' +
@@ -4205,7 +4204,7 @@ function renderTv() {
         '<button type="button" class="btn sm" id="tvExit">✕ ออก</button></div></div>' +
     '</div>' +
     '<div class="tv-body"><div class="tv-map" id="tvMap">' +
-      '<div class="legend tv-legend"><span><i style="background:var(--green)"></i>ตรงกัน (จบ)</span><span><i style="background:var(--blue)"></i>ครั้งที่ 1</span><span><i style="background:#e67e22"></i>ครั้งที่ 2 (ไม่ตรง)</span><span><i style="background:var(--red)"></i>ครั้งที่ 3 (ไม่ตรง)</span><span><i style="background:#8a4fd6"></i>ครั้งที่ 4+</span><span><i style="background:var(--line)"></i>ยังไม่นับ</span><span><i class="tv-new-dot"></i>เพิ่งนับ (5 นาที)</span></div>' +
+      '<div class="legend tv-legend"><span><i style="background:var(--green)"></i>ตรงกัน (จบ)</span><span><i style="background:var(--blue)"></i>ครั้งที่ 1</span><span><i style="background:#e67e22"></i>นับ 2 ไม่ตรง → รอนับ 3</span><span><i style="background:var(--red)"></i>นับ 3 แล้วยังไม่ตรง</span><span><i style="background:#8a4fd6"></i>ครั้งที่ 4+</span><span><i style="background:var(--line)"></i>ยังไม่นับ</span><span><i class="tv-new-dot"></i>เพิ่งนับ (5 นาที)</span></div>' +
       rack + '</div>' +
       '<div class="tv-side">' +
         '<div class="tv-card"><b>⏱ คาดว่าจะจบ</b><div>' + etaText(etaCalc(t1, N - p1), 'นับ 1 ครบทุกช่อง') + '</div><div>' + etaText(etaCalc(tAll, remAll), 'ทั้งหมด', 'ครั้ง') + '</div></div>' +
