@@ -596,3 +596,6 @@ body.tv-on { overflow: hidden; }
 .tv-card .stk-ptable { width: 100%; font-size: 1em; }
 .tv-upd { padding: 0 4px; }
 .tv-ctl { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+
+.stk-emptybtn { width: 100%; margin: 6px 0; }
+.stk-emptybtn.active { background: #e8f5e9; border-color: var(--green); color: #1b5e20; font-weight: 700; }
