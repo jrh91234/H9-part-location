@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261206-0335'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261206-0341'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3208,7 +3208,7 @@ function exportStockXlsx(links) {
   var maxR = 2; ALL_LOCS.forEach(function (l) { if (map[l] && map[l].rounds.length > maxR) maxR = map[l].rounds.length; });
   var rCols = []; for (var ri = 1; ri <= maxR; ri++) rCols.push('ครั้งที่ ' + ri, 'คนนับครั้งที่ ' + ri);   // ยอด + คนนับ ของแต่ละครั้ง
   var s1 = [['Location', 'ชั้น', 'ช่อง', 'ล็อก', 'รหัส Part', 'Specification', 'ชื่อ', 'Line', 'สถานะ', 'ยอดนับ (ล่าสุด)', 'หน่วย', 'กล่อง', 'Packing std (ชิ้น/กล่อง)', 'เศษ', 'วิธีคำนวณ', 'จำนวนครั้งที่นับ'].concat(rCols).concat(['คนนับล่าสุด', 'เวลานับล่าสุด'])
-    .concat(haveKd ? ['ยอด Kingdee (H9) ณ ' + kdWhen(KD.snap), 'ส่วนต่าง (นับ − Kingdee)'] : []).concat(['หมายเหตุ', 'มีรูป', 'ลิงก์รูป (ครั้งล่าสุดที่มีรูป)'])];
+    .concat(haveKd ? ['ยอด Kingdee (H9) ณ ' + kdWhen(KD.snap), 'ส่วนต่าง (นับ − Kingdee)'] : []).concat(['หมายเหตุ', 'มีรูป']).concat(rCols.filter(function (_, k) { return !(k % 2); }).map(function (_, k) { return 'รูปครั้งที่ ' + (k + 1); }))];
   ALL_LOCS.forEach(function (l) {
     var m = l.match(/L(\d+)-(\d+)/), lv = +m[1], col = +m[2], p = byLoc[l], info = map[l] || { rounds: [], status: 'none' }, la = info.latest, c = stkSplitCalc(la && la.calc);
     var code = (la && la.code) || (p ? p.code : ''), kq = haveKd && code ? kdH9Qty(code) : '';
@@ -3216,13 +3216,11 @@ function exportStockXlsx(links) {
       la ? Number(la.qty) : '', partUnit(p) || '', c.boxes, c.per, c.rem, la ? la.calc || '' : '', info.rounds.length].concat(rCols.map(function (_, k) { var r = info.rounds[k >> 1]; return !r ? '' : k % 2 ? r.by || '' : Number(r.qty); }))
       .concat([la ? la.by : '', la ? String(la.at).replace('T', ' ').slice(0, 16) : ''])
       .concat(haveKd ? [kq, la && kq !== '' ? Number(la.qty) - kq : ''] : [])
-      .concat([la ? la.note || '' : '', info.rounds.some(function (r) { return r.photo; }) ? 'มี' : '', (function () {
-        for (var k = info.rounds.length - 1; k >= 0; k--) {
-          var ps = links[l + '|' + info.rounds[k].round];
-          if (ps && ps.length) return stkPhotoCell(ps[0], 'ดูรูป ครั้งที่ ' + info.rounds[k].round + (ps.length > 1 ? ' (' + ps.length + ' รูป)' : ''));
-        }
-        return '';
-      })()]));
+      .concat([la ? la.note || '' : '', info.rounds.some(function (r) { return r.photo; }) ? 'มี' : ''])
+      .concat(rCols.filter(function (_, k) { return !(k % 2); }).map(function (_, k) { // ลิงก์รูปแยกตามครั้งที่นับ (ครั้งที่ 1, 2, ...)
+        var r = info.rounds[k], ps = r && links[l + '|' + r.round];
+        return ps && ps.length ? stkPhotoCell(ps[0], 'ดูรูป ครั้งที่ ' + r.round + (ps.length > 1 ? ' (' + ps.length + ' รูป)' : '')) : '';
+      })));
   });
   var s2 = [['Location', 'ครั้งที่', 'รหัส Part', 'Specification', 'ยอดนับ', 'หน่วย', 'กล่อง', 'Packing std (ชิ้น/กล่อง)', 'เศษ', 'วิธีคำนวณ', 'คนนับ', 'เวลา', 'หมายเหตุ', 'รูป', 'ลิงก์รูป 1', 'ลิงก์รูป 2', 'ลิงก์รูป 3', 'สถานะส่ง']];
   stkRowsOf(STK.sid).concat(STKQ.filter(function (op) { return op.sid === STK.sid; }).map(function (op) { return { loc: op.item.loc, round: '', code: op.item.code, qty: op.item.qty, calc: op.item.calc, by: op.by, at: op.at, note: op.item.note, photo: (op.item.photos || []).length, pending: 1 }; }))
@@ -3234,7 +3232,7 @@ function exportStockXlsx(links) {
     .concat(Object.keys(people).map(function (k) { return ['จำนวนครั้งที่นับ · ' + k, people[k]]; }))
     .concat([['Export เมื่อ', nowLocal().replace('T', ' ').slice(0, 16)], ['Export โดย', userName()], ['ยอด Kingdee', haveKd ? 'ณ ' + (KD.snap || '-') + ' (คลัง ' + KD_H9_WH + ')' : 'ไม่ได้โหลด']]);
   downloadBlob('H9-stockcount-' + sess.id + '-' + nowLocal().slice(0, 10) + '.xlsx', xlsxBlob([
-    { name: 'รายช่อง', rows: s1, widths: [12, 6, 6, 6, 14, 16, 30, 8, 22, 12, 7, 8, 12, 8, 14, 10].concat(rCols.map(function (_, k) { return k % 2 ? 12 : 9; })).concat([12, 16]).concat(haveKd ? [14, 14] : []).concat([20, 7, 22]) },
+    { name: 'รายช่อง', rows: s1, widths: [12, 6, 6, 6, 14, 16, 30, 8, 22, 12, 7, 8, 12, 8, 14, 10].concat(rCols.map(function (_, k) { return k % 2 ? 12 : 9; })).concat([12, 16]).concat(haveKd ? [14, 14] : []).concat([20, 7]).concat(rCols.filter(function (_, k) { return !(k % 2); }).map(function () { return 18; })) },
     { name: 'ทุกครั้งที่นับ', rows: s2, widths: [12, 8, 14, 16, 10, 7, 8, 12, 8, 14, 12, 16, 20, 8, 10, 10, 10, 9] },
     { name: 'สรุป', rows: s3, widths: [28, 40] }]));
   toast('ดาวน์โหลด Excel แล้ว');
