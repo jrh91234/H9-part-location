@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261206-0725'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261206-0731'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -4132,6 +4132,9 @@ if ('serviceWorker' in navigator && /^(https:|http:\/\/localhost)/.test(location
 // ======================= โหมดทีวี: ผังนับสต๊อกเต็มจอ (แสดงผลอย่างเดียว · อัปเดตเอง) =======================
 // เปิดจากปุ่ม 📺 ในหน้าไล่เช็ค หรือลิงก์ ...?tv=1 (ตั้งเป็นหน้าแรกของทีวีได้)
 var TV = { on: false, timer: null, clock: null, lock: null, at: 0 };
+// ปรับบนทีวีได้ (จำไว้ในเครื่อง): zoom = ย่อ/ขยายทั้งหน้า · pad = เว้นขอบบน (กรณีแถบ URL ของเบราว์เซอร์ทีวีบัง)
+function tvOpt(k, d) { var v = Number(store('h9pl_tv_' + k)); return isFinite(v) && store('h9pl_tv_' + k) != null && store('h9pl_tv_' + k) !== '' ? v : d; }
+function tvSet(k, v) { store('h9pl_tv_' + k, String(v)); renderTv(); }
 function tvWake() { try { if (navigator.wakeLock) navigator.wakeLock.request('screen').then(function (l) { TV.lock = l; }, function () {}); } catch (e) { /* ไม่รองรับ */ } }
 function openTv() {
   TV.on = true;
@@ -4196,7 +4199,10 @@ function renderTv() {
       '<div class="tv-pct"><div class="tv-big">' + st.done + '<small>/' + ALL_LOCS.length + ' ช่อง</small> <span>' + pct + '%</span></div>' +
         '<div class="ck-bar tv-bar"><i class="ok" style="width:' + (st.ok * 100 / N) + '%"></i><i class="one" style="width:' + (st.one * 100 / N) + '%"></i><i class="ng" style="width:' + (st.diff * 100 / N) + '%"></i></div></div>' +
       '<div class="tv-chips"><span>✅ ยืนยันแล้ว <b>' + st.ok + '</b></span><span>1️⃣ นับ 1 ครั้ง <b>' + st.one + '</b></span><span>⚠️ ไม่ตรง <b>' + st.diff + '</b></span><span>⬜ ยังไม่นับ <b>' + st.none + '</b></span></div>' +
-      '<div class="tv-clock"><span id="tvClock">' + new Date().toTimeString().slice(0, 5) + '</span><button type="button" class="btn sm" id="tvExit">✕ ออก</button></div>' +
+      '<div class="tv-clock"><span id="tvClock">' + new Date().toTimeString().slice(0, 5) + '</span>' +
+        '<div class="tv-ctl"><button type="button" class="btn sm" id="tvZo" title="ย่อ">A−</button><button type="button" class="btn sm" id="tvZi" title="ขยาย">A+</button>' +
+        '<button type="button" class="btn sm" id="tvPd" title="เลื่อนลง (แถบเบราว์เซอร์บัง)">⤓</button><button type="button" class="btn sm" id="tvPu" title="เลื่อนขึ้น">⤒</button>' +
+        '<button type="button" class="btn sm" id="tvExit">✕ ออก</button></div></div>' +
     '</div>' +
     '<div class="tv-body"><div class="tv-map" id="tvMap">' +
       '<div class="legend tv-legend"><span><i style="background:var(--green)"></i>ตรงกัน (จบ)</span><span><i style="background:var(--blue)"></i>ครั้งที่ 1</span><span><i style="background:#e67e22"></i>ครั้งที่ 2 (ไม่ตรง)</span><span><i style="background:var(--red)"></i>ครั้งที่ 3 (ไม่ตรง)</span><span><i style="background:#8a4fd6"></i>ครั้งที่ 4+</span><span><i style="background:var(--line)"></i>ยังไม่นับ</span><span><i class="tv-new-dot"></i>เพิ่งนับ (5 นาที)</span></div>' +
@@ -4209,9 +4215,24 @@ function renderTv() {
         '<div class="tv-upd small muted">อัปเดตเองทุก 45 วินาที' + (TV.at ? ' · ล่าสุด ' + new Date(TV.at).toTimeString().slice(0, 5) : '') + (STKS.err ? '<br><span style="color:var(--red)">' + esc(STKS.err) + '</span>' : '') + '</div>' +
       '</div></div>';
   $('tvExit').onclick = closeTv;
-  // ขยายผังให้เต็มความสูงที่เหลือ: 8 ชั้น + เลขช่อง/ทางเดิน/ป้ายล็อก
-  var mp = $('tvMap'), avail = window.innerHeight - mp.getBoundingClientRect().top - 16;
-  mp.style.setProperty('--tvrh', Math.max(14, Math.min(90, Math.floor((avail - 160) / 8.6))) + 'px');
+  var zoom = tvOpt('zoom', 1), pad = tvOpt('pad', 0);
+  $('tvZo').onclick = function () { tvSet('zoom', Math.max(0.5, Math.round((zoom - 0.1) * 10) / 10)); };
+  $('tvZi').onclick = function () { tvSet('zoom', Math.min(2, Math.round((zoom + 0.1) * 10) / 10)); };
+  $('tvPd').onclick = function () { tvSet('pad', Math.min(300, pad + 30)); };
+  $('tvPu').onclick = function () { tvSet('pad', Math.max(0, pad - 30)); };
+  el.style.zoom = zoom; el.style.paddingTop = (14 + pad) + 'px';
+  // ขยายผังให้พอดีทั้งความสูงและความกว้างที่เหลือ: 8 ชั้น + เลขช่อง/ทางเดิน/ป้ายล็อก
+  var mp = $('tvMap'), vh = window.innerHeight / zoom, vw = mp.clientWidth;
+  var availH = vh - mp.offsetTop - 20;
+  var byH = Math.floor((availH - 150) / 8.6);
+  var cols = Math.ceil(MAX_COL / RK_W) * RK_W, byW = Math.floor((vw - 80) / cols * 0.9); // ช่องไม่สูงเกินความกว้างมาก
+  mp.style.setProperty('--tvrh', Math.max(12, Math.min(90, byH, byW * 1.3)) + 'px');
+  // ยังล้นจอ → ลดขนาดจนพอดี
+  var guard = 0;
+  while (guard++ < 40 && (mp.scrollHeight > mp.clientHeight + 2 || mp.scrollWidth > mp.clientWidth + 2)) {
+    var cur = parseFloat(mp.style.getPropertyValue('--tvrh')) || 20; if (cur <= 12) break;
+    mp.style.setProperty('--tvrh', (cur - 2) + 'px');
+  }
 }
 if (/[?&]tv=1/.test(location.search)) setTimeout(function () { setTab('stock'); openTv(); }, 600);
 setInterval(checkUpdate, 5 * 60 * 1000);
