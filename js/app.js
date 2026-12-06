@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261206-0241'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261206-0335'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3138,7 +3138,8 @@ function stkWalkOrder() {
 }
 
 function stkSameQty(a, b) { return Math.abs(Number(a.qty) - Number(b.qty)) < 1e-6; }
-function stkCanShowQty(info, count) { return info.status === 'ok' || count.by === userName(); }
+// ผู้ที่ปลดล็อกเมนู ⚙ ตั้งค่า (ใส่รหัสแล้วในแท็บนี้) ดูยอดของทุกคนได้ ไม่ซ่อนแบบ Blind
+function stkCanShowQty(info, count) { return info.status === 'ok' || count.by === userName() || !!adminPin(); }
 
 // รวมผลจากเซิร์ฟเวอร์ + คิวที่รอส่งในเครื่อง → แยกตาม Location พร้อมสถานะยืนยัน
 function stkByLoc() {
@@ -3657,6 +3658,7 @@ function renderStock() {
   else if (info.status === 'diff') verdictHtml = '<div class="stk-verdict diff">⚠️ รอบที่ 1–' + rounds.length + ' ยอดยังไม่ตรงกัน — กรุณานับครั้งที่ ' + nextRound + ' เพื่อยืนยัน</div>';
   else if (info.status === 'one') verdictHtml = '<div class="stk-verdict one">⚠️ ช่องนี้มีคนนับรอบที่ 1 แล้ว (โดย <b>' + esc(rounds[0].by) + '</b>) — หากต้องการนับรอบที่ 2 กรอกยอดด้านล่าง</div>';
 
+  if (adminPin() && rounds.length && info.status !== 'ok') verdictHtml += '<div class="small muted">👁 โหมดผู้ดูแล (ใส่รหัสตั้งค่าแล้ว) — เห็นยอดของทุกคน</div>';
   var mineR = !closed && info.status !== 'ok' ? stkMyRound(cur) : null;
   if (mineR) verdictHtml += '<div class="stk-verdict diff">⛔ คุณ (<b>' + esc(userName()) + '</b>) เป็นคนนับครั้งที่ ' + mineR.round + ' แล้ว — ครั้งที่ ' + nextRound + ' ต้องเป็น<b>คนละคน</b> ให้คนอื่นมานับ</div>';
   var roundsHtml = rounds.length ? '<div class="stk-rounds">' + rounds.map(function (r) {
