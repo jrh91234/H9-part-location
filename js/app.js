@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261206-0414'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261206-0422'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3572,29 +3572,59 @@ function bindStockHeader() {
   $('stkSync').onclick = function () { loadStockSessions().then(syncStockCounts).then(renderStockIfActive); };
 }
 
-// ประมาณการเวลาจบจากความเร็วปัจจุบัน: times = เวลา (ms) ของงานที่เสร็จแต่ละชิ้น, remaining = งานที่เหลือ
-// ความเร็ว = งานใน 60 นาทีล่าสุด (ถ้ามี ≥ 3 ชิ้น) ไม่งั้นใช้ตั้งแต่ชิ้นแรกถึงตอนนี้
+// ประมาณการเวลาจบจากความเร็วปัจจุบัน โดยหักเวลาพัก/นอกเวลางาน
+// เวลางาน (แก้ได้): "08:00-12:00,13:00-17:00" = พักเที่ยง 12:00-13:00 · เก็บในเครื่อง
+var ETA_WORK_KEY = 'stk_work_hours', ETA_WORK_DEF = '08:00-12:00,13:00-17:00';
+function etaWorkStr() { try { return localStorage.getItem(ETA_WORK_KEY) || ETA_WORK_DEF; } catch (e) { return ETA_WORK_DEF; } }
+function etaWorkSpans(str) {
+  var out = [];
+  String(str || '').split(',').forEach(function (p) {
+    var m = p.trim().match(/^(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})$/);
+    if (m) { var a = +m[1] * 60 + +m[2], b = +m[3] * 60 + +m[4]; if (b > a) out.push([a, b]); }
+  });
+  return out.length ? out : [[0, 1440]];
+}
+function etaIsWork(t, spans) { var d = new Date(t), m = d.getHours() * 60 + d.getMinutes(); return spans.some(function (s) { return m >= s[0] && m < s[1]; }); }
+// นาทีทำงานระหว่าง a..b
+function etaWorkMin(a, b, spans) { var n = 0; for (var t = a - a % 60000; t < b && n < 100000; t += 60000) if (etaIsWork(t, spans)) n++; return n; }
+// เดินหน้า (dir 1) / ถอยหลัง (dir -1) จาก t ไปให้ครบ mins นาทีทำงาน
+function etaWalk(t, mins, dir, spans) { t = t - t % 60000; var guard = 0; while (mins > 0 && guard++ < 525600) { if (dir < 0) t -= 60000; if (etaIsWork(t, spans)) mins--; if (dir > 0) t += 60000; } return t; }
 function etaCalc(times, remaining) {
-  var now = Date.now(), t = times.filter(function (x) { return x && !isNaN(x) && x <= now + 60000; }).sort(function (a, b) { return a - b; });
+  var now = Date.now(), spans = etaWorkSpans(etaWorkStr());
+  var t = times.filter(function (x) { return x && !isNaN(x) && x <= now + 60000; }).sort(function (a, b) { return a - b; });
   if (!remaining) return { done: true };
   if (t.length < 2) return null;
-  var hr = 3600000, recent = t.filter(function (x) { return x >= now - hr; }), rate;
-  if (recent.length >= 3) rate = recent.length; // ชิ้น/ชม. จาก 60 นาทีล่าสุด
-  else { var span = Math.max(now - t[0], 10 * 60000); rate = t.length / (span / hr); }
+  var from60 = etaWalk(now, 60, -1, spans), recent = t.filter(function (x) { return x >= from60; }), rate; // ชิ้น/ชม.ทำงาน
+  if (recent.length >= 3) rate = recent.length;
+  else { var wm = Math.max(etaWorkMin(t[0], now, spans), 10); rate = t.length / (wm / 60); }
   if (!(rate > 0)) return null;
-  return { rate: rate, at: now + remaining / rate * hr, recent: recent.length >= 3 };
+  var need = Math.ceil(remaining / rate * 60);
+  return { rate: rate, at: etaWalk(now, need, 1, spans), recent: recent.length >= 3, workMin: need };
 }
 function etaText(e, what, unit) {
   unit = unit || 'ช่อง';
   if (!e) return '<span class="muted">⏱ ' + what + ': ข้อมูลยังไม่พอประมาณเวลาจบ</span>';
   if (e.done) return '✅ ' + what + ': ครบแล้ว';
   var d = new Date(e.at), now = new Date(), z = function (n) { return ('0' + n).slice(-2); };
-  var mins = Math.round((e.at - now.getTime()) / 60000), dur = mins >= 60 ? Math.floor(mins / 60) + ' ชม. ' + (mins % 60) + ' นาที' : mins + ' นาที';
+  var mins = e.workMin, dur = mins >= 60 ? Math.floor(mins / 60) + ' ชม. ' + (mins % 60) + ' นาที' : mins + ' นาที';
   var same = d.toDateString() === now.toDateString();
   var TH = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
-  return '⏱ ' + what + ' คาดว่าจบ <b>' + (same ? '' : d.getDate() + ' ' + TH[d.getMonth()] + ' ') + z(d.getHours()) + ':' + z(d.getMinutes()) + '</b> (อีก ~' + dur + ')' +
-    ' <span class="small muted">· ความเร็ว ' + (Math.round(e.rate * 10) / 10) + ' ' + unit + '/ชม.' + (e.recent ? ' (60 นาทีล่าสุด)' : ' (เฉลี่ยตั้งแต่เริ่ม)') + '</span>';
+  return '⏱ ' + what + ' คาดว่าจบ <b>' + (same ? '' : d.getDate() + ' ' + TH[d.getMonth()] + ' ') + z(d.getHours()) + ':' + z(d.getMinutes()) + '</b> (เหลือเวลางาน ~' + dur + ')' +
+    ' <span class="small muted">· ความเร็ว ' + (Math.round(e.rate * 10) / 10) + ' ' + unit + '/ชม.' + (e.recent ? ' (60 นาทีทำงานล่าสุด)' : ' (เฉลี่ยตั้งแต่เริ่ม)') + '</span>';
 }
+function etaWorkHtml() {
+  return '<button type="button" class="linkbtn small eta-work" onclick="etaEditWork()">🕘 เวลางาน ' + etaWorkStr().replace(/,/g, ', ') + ' (หักเวลาพัก/นอกเวลา) · แตะเพื่อแก้</button>';
+}
+function etaEditWork() {
+  var v = prompt('เวลางาน (ช่วงที่ทำงาน คั่นด้วยจุลภาค ช่วงที่ไม่อยู่ในนี้ = พัก)\nเช่น 08:00-12:00,13:00-17:00', etaWorkStr());
+  if (v == null) return;
+  v = v.trim() || ETA_WORK_DEF;
+  var sp = etaWorkSpans(v);
+  if (sp.length === 1 && sp[0][0] === 0 && sp[0][1] === 1440 && v !== '00:00-24:00') { alert('รูปแบบไม่ถูกต้อง เช่น 08:00-12:00,13:00-17:00'); return; }
+  try { localStorage.setItem(ETA_WORK_KEY, v); } catch (e) { /* โหมดส่วนตัว */ }
+  if (typeof etaRerender === 'function') etaRerender();
+}
+function etaRerender() { renderStockIfActive(); }
 function stockProgressHtml() {
   var map = stkByLoc(), stats = stkStats(map);
   var passes = [
@@ -3624,7 +3654,7 @@ function stockProgressHtml() {
   var N = ALL_LOCS.length, remAll = (N - passes[0].done) + (N - passes[1].done) + (passes[2].total - passes[2].done);
   var etaHtml = '<div class="ck-prog stk-eta"><div>' + etaText(etaCalc(t1, N - passes[0].done), 'นับ 1 ครบทุกช่อง') + '</div>' +
     '<div style="margin-top:4px">' + etaText(etaCalc(tAll, remAll), 'ทั้งหมด (นับ 1 + นับ 2 + นับ 3)', 'ครั้ง') + '</div>' +
-    '<div class="small muted">ประมาณจากความเร็วการนับตอนนี้ — ถ้าหยุดพักหรือเปลี่ยนจำนวนคน เวลาจะเปลี่ยนตาม</div></div>';
+    '<div class="small muted">ประมาณจากความเร็วการนับตอนนี้ หักเวลาพัก/นอกเวลางานแล้ว — ถ้าเปลี่ยนจำนวนคน เวลาจะเปลี่ยนตาม</div>' + etaWorkHtml() + '</div>';
   return '<div class="ck-prog"><div class="ck-nums"><span>นับอย่างน้อย 1 ครั้ง <b>' + stats.done + '/' + ALL_LOCS.length +
     ' ช่อง</b></span><span>ยืนยันยอดแล้ว <b>' + stats.ok + '</b> ช่อง</span></div>' +
     (queued ? '<div class="small muted">รวมรายการในเครื่องที่รอส่ง ' + queued + ' รายการ</div>' : '') +
