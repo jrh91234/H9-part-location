@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261206-0920'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261206-1000'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3928,12 +3928,9 @@ function renderStock() {
     '</div>' +
     '<div id="stkList">' + (list.length ? list.slice(0, 150).map(function (l) {
       var lp = byLoc[l], li = map[l] || { rounds: [], status: 'none', latest: null }, ck = stkColorKey(li);
-      var unit = partUnit(lp);
-      var counts = li.rounds.length ? '<span class="stk-row-counts">' + li.rounds.map(function (r) {
-        var value = stkCanShowQty(li, r)
-          ? '<b>' + fmtQ(r.qty) + '</b>' + (unit ? ' ' + esc(unit) : '')
-          : '🔒 ซ่อนยอด';
-        return '<span>นับ ' + esc(r.round) + ' · ' + value + (r.pending ? ' · รอส่ง' : '') + '</span>';
+      // รายการนี้ไม่แสดงยอดนับ (Blind count) · บอกแค่ว่านับครั้งไหนไปแล้ว
+      var counts = li.rounds.length ? '<span class="stk-row-counts">' + li.rounds.map(function (r, k) {
+        return '<span>นับ ' + (k + 1) + ' ✓' + (r.pending ? ' · รอส่ง' : '') + '</span>';
       }).join('') + '</span>' : '';
       if (mism[l]) counts += '<div class="stk-mism">🔀 นับได้ Part <b>' + mism[l].map(esc).join(', ') + '</b> · ไม่ตรงกับที่ลงทะเบียน' + (lp ? '' : ' (ช่องนี้ลงทะเบียนเป็นช่องว่าง)') + '</div>';
       return '<button class="stk-row ' + (ck || 'none') + (mism[l] ? ' mism' : '') + '" data-stkrow="' + esc(l) + '">' +
