@@ -593,3 +593,4 @@ body.tv-on { overflow: hidden; }
 .tv-card > div { margin-bottom: 6px; }
 .tv-card .stk-ptable { width: 100%; font-size: 1em; }
 .tv-upd { padding: 0 4px; }
+.tv-ctl { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
