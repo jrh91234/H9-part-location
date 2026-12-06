@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261206-1059'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261206-1225'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3668,6 +3668,20 @@ function etaEditWork() {
   };
 }
 function etaRerender() { renderStockIfActive(); }
+// เวลาที่ใช้นับไปแล้ว: ตั้งแต่บันทึกนับครั้งแรกของรอบ → ตอนนี้ (หรือถึงครั้งล่าสุด ถ้านับครบแล้ว)
+function stkElapsedHtml(times, remaining) {
+  var now = Date.now(), t = times.filter(function (x) { return x && !isNaN(x) && x <= now + 60000; }).sort(function (a, b) { return a - b; });
+  if (!t.length) return '';
+  var a = t[0], b = remaining ? now : t[t.length - 1], spans = etaWorkSpans(etaWorkStr());
+  var z = function (n) { return ('0' + n).slice(-2); };
+  var dur = function (m) { m = Math.max(0, Math.round(m)); var d = Math.floor(m / 1440), h = Math.floor(m % 1440 / 60), mm = m % 60; return (d ? d + ' วัน ' : '') + (d || h ? h + ' ชม. ' : '') + mm + ' นาที'; };
+  var TH = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+  var ds = new Date(a), de = new Date(b);
+  var st = ds.getDate() + ' ' + TH[ds.getMonth()] + ' ' + z(ds.getHours()) + ':' + z(ds.getMinutes());
+  var en = (ds.toDateString() === de.toDateString() ? '' : de.getDate() + ' ' + TH[de.getMonth()] + ' ') + z(de.getHours()) + ':' + z(de.getMinutes());
+  return '<div style="margin-bottom:4px">⏳ ' + (remaining ? 'ใช้เวลานับไปแล้ว' : 'ใช้เวลานับทั้งหมด') + ' <b>' + dur(etaWorkMin(a, b, spans)) + '</b> (เวลางาน)' +
+    ' <span class="small muted">· เริ่ม ' + st + (remaining ? ' ถึงตอนนี้' : ' ถึง ' + en) + ' · รวมเวลาจริง ' + dur((b - a) / 60000) + '</span></div>';
+}
 function stockProgressHtml() {
   var map = stkByLoc(), stats = stkStats(map);
   var passes = [
@@ -3694,7 +3708,7 @@ function stockProgressHtml() {
   var t1 = [], tAll = [], tp = function (a) { return a ? new Date(String(a).replace(' ', 'T')).getTime() : 0; };
   ALL_LOCS.forEach(function (loc) { map[loc].rounds.forEach(function (r) { var t = tp(r.at); tAll.push(t); if (Number(r.round) === 1) t1.push(t); }); });
   var N = ALL_LOCS.length, remAll = (N - passes[0].done) + (N - passes[1].done) + (passes[2].total - passes[2].done);
-  var etaHtml = '<div class="ck-prog stk-eta"><div>' + etaText(etaCalc(t1, N - passes[0].done), 'นับ 1 ครบทุกช่อง') + '</div>' +
+  var etaHtml = '<div class="ck-prog stk-eta">' + stkElapsedHtml(tAll, remAll) + '<div>' + etaText(etaCalc(t1, N - passes[0].done), 'นับ 1 ครบทุกช่อง') + '</div>' +
     '<div style="margin-top:4px">' + etaText(etaCalc(tAll, remAll), 'ทั้งหมด (นับ 1 + นับ 2 + นับ 3)', 'ครั้ง') + '</div>' +
     '<div class="small muted">ประมาณจากความเร็วการนับตอนนี้ หักเวลาพัก/นอกเวลางานแล้ว — ถ้าเปลี่ยนจำนวนคน เวลาจะเปลี่ยนตาม</div>' + etaWorkHtml() + '</div>';
   return '<div class="ck-prog"><div class="ck-nums"><span>นับอย่างน้อย 1 ครั้ง <b>' + stats.done + '/' + ALL_LOCS.length +
