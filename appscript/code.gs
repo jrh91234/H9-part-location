@@ -33,7 +33,7 @@ const LOC_RE = /^H9-L\d+-\d{2}$/;
 const MAX_CHANGES = 10;
 
 // ======================= Web App =======================
-const API_ACTIONS = { ping: ping, checkPin: checkPin, getAssignments: getAssignments, saveAssignments: saveAssignments,
+const API_ACTIONS = { ping: ping, checkPin: checkPin, renameStockCounter: renameStockCounter, getAssignments: getAssignments, saveAssignments: saveAssignments,
   revertAssignment: revertAssignment, getLog: getLog,
   reportNewPart: reportNewPart, getNewParts: getNewParts, deleteNewPart: deleteNewPart,
   getPicks: getPicks, pickItem: pickItem, unpickItem: unpickItem, resetPicks: resetPicks,
@@ -140,6 +140,48 @@ function cleanBy_(by) {
 function ping() { return { time: now_() }; }
 
 function checkPin(pin) { return String(pin || '') === pin_(); }
+
+/** แอดมิน (รหัสตั้งค่า): เปลี่ยนชื่อคนนับที่ใส่ผิด → แทนทุกแถวในผลนับสต๊อก + รูปนับสต๊อก (ทุกรอบ)
+ *  เทียบชื่อแบบไม่สนตัวพิมพ์เล็ก/ใหญ่และช่องว่างหัวท้าย · conflicts = ช่องที่ชื่อใหม่เคยนับรอบเดียวกันอยู่แล้ว (จะกลายเป็นคนเดียวนับ 2 ครั้ง) */
+function renameStockCounter(pin, oldName, newName, by) {
+  if (!checkPin(pin)) throw new Error('รหัสแอดมินไม่ถูกต้อง');
+  const from = String(oldName || '').trim(), to = cleanBy_(newName), key = from.toLowerCase(), toKey = to.toLowerCase();
+  if (!from) throw new Error('กรุณาเลือกชื่อเดิม');
+  if (key === toKey && from === to) throw new Error('ชื่อใหม่เหมือนชื่อเดิม');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    let counts = 0, photos = 0;
+    const conflicts = [];
+    const sh = stkCntSheet_(), n = sh.getLastRow() - 1;
+    if (n > 0) {
+      const bi = STK_CNT_HEADERS.indexOf('by');
+      const data = sh.getRange(2, 1, n, STK_CNT_HEADERS.length).getValues();
+      const toAt = {};
+      data.forEach(function (r) { if (String(r[bi] || '').trim().toLowerCase() === toKey) toAt[r[0] + '|' + r[1]] = 1; });
+      const col = data.map(function (r) {
+        if (String(r[bi] || '').trim().toLowerCase() !== key) return [r[bi]];
+        counts++;
+        if (key !== toKey && toAt[r[0] + '|' + r[1]]) conflicts.push(String(r[1]).replace(/^H9-/, '') + ' (' + r[0] + ')');
+        return [to];
+      });
+      if (counts) sh.getRange(2, bi + 1, n, 1).setValues(col);
+    }
+    const ps = stkPhotoSheet_(), pn = ps.getLastRow() - 1;
+    if (pn > 0) {
+      const pbi = STK_PHOTO_HEADERS.indexOf('by');
+      const pc = ps.getRange(2, pbi + 1, pn, 1).getValues().map(function (r) {
+        if (String(r[0] || '').trim().toLowerCase() !== key) return r;
+        photos++; return [to];
+      });
+      if (photos) ps.getRange(2, pbi + 1, pn, 1).setValues(pc);
+    }
+    if (!counts && !photos) throw new Error('ไม่พบชื่อ "' + from + '" ในผลนับสต๊อก');
+    return { counts: counts, photos: photos, conflicts: conflicts, from: from, to: to, by: String(by || '') };
+  } finally {
+    lock.releaseLock();
+  }
+}
 
 /** ทุกช่องที่ถูกเปลี่ยนทับข้อมูล Excel: [{ loc, code ('' = ช่องว่าง), by, at, note }] */
 function getAssignments() { return publicRows_(readAssign_(assignSheet_())); }

@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261206-0343'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261206-0345'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3625,7 +3625,36 @@ function stkPeopleHtml(map) {
     '<table class="stk-ptable"><thead><tr><th>คนนับ</th><th>ครั้งที่ 1</th><th>ครั้งที่ 2</th><th>ครั้งที่ 3+</th><th>รวม</th><th>ล่าสุด</th></tr></thead><tbody>' +
     list.map(function (o) {
       return '<tr' + (o.name.toLowerCase() === me ? ' class="me"' : '') + '><td>👤 ' + esc(o.name) + '</td><td>' + o.r1 + '</td><td>' + o.r2 + '</td><td>' + o.r3 + '</td><td><b>' + o.total + '</b></td><td class="small muted">' + esc(String(o.last).replace('T', ' ').slice(11, 16)) + '</td></tr>';
-    }).join('') + '</tbody></table><div class="small muted">นับเป็นจำนวนช่อง (รวมรายการในเครื่องที่รอส่ง)</div></div>';
+    }).join('') + '</tbody></table><div class="small muted">นับเป็นจำนวนช่อง (รวมรายการในเครื่องที่รอส่ง)</div>' +
+    '<div class="actions"><button type="button" class="btn sm" id="stkRename">✏️ เปลี่ยนชื่อคนนับ (แอดมิน)</button></div></div>';
+}
+// แอดมิน: แก้ชื่อคนนับที่ใส่ผิด → แทนทุกรายการ (ทุกรอบ) ในชีต + คิวรอส่งในเครื่อง
+function openStkRename(names) {
+  openModal('<h3>✏️ เปลี่ยนชื่อคนนับ</h3><p class="small muted">แทนชื่อเดิมด้วยชื่อใหม่ในผลนับสต๊อกและรูปทั้งหมด (ทุกรอบนับ)</p>' +
+    '<label class="small muted">ชื่อเดิม (ที่ใส่ผิด)</label><select id="rnFrom" class="ed-note">' + names.map(function (n) { return '<option>' + esc(n) + '</option>'; }).join('') + '</select>' +
+    '<label class="small muted">ชื่อใหม่ (ที่ถูกต้อง)</label><input id="rnTo" class="ed-note" type="text" maxlength="40" placeholder="ชื่อที่ถูกต้อง">' +
+    '<label class="small muted">🔒 รหัสแอดมิน</label><input id="rnPin" class="ed-note" type="password" inputmode="numeric" autocomplete="off" value="' + esc(adminPin()) + '">' +
+    '<p class="small" id="rnMsg" style="color:var(--red)"></p>' +
+    '<div class="actions"><button class="btn" id="rnNo">ยกเลิก</button><button class="btn primary" id="rnOk">เปลี่ยนชื่อ</button></div>');
+  $('rnNo').onclick = closeModal;
+  $('rnOk').onclick = function () {
+    var from = $('rnFrom').value, to = $('rnTo').value.trim(), pin = $('rnPin').value.trim(), btn = this;
+    function msg(t) { $('rnMsg').textContent = t; btn.disabled = false; }
+    if (to.length < 2) { msg('กรุณาใส่ชื่อใหม่'); return; }
+    if (!pin) { msg('กรุณาใส่รหัสแอดมิน'); return; }
+    if (!apiUrl()) { msg('ต้องต่อ Google Sheet ก่อน'); return; }
+    btn.disabled = true;
+    api('renameStockCounter', pin, from, to, userName()).then(function (r) {
+      var k = from.trim().toLowerCase(), qn = 0;
+      STKQ.forEach(function (op) { if (String(op.by || '').trim().toLowerCase() === k) { op.by = to; qn++; } });
+      if (qn) jset('h9pl_stockq', STKQ);
+      Object.keys(localStorage).forEach(function (key) { if (key.indexOf('h9pl_stkrows_') === 0) store(key, null); });
+      closeModal();
+      toast('เปลี่ยน "' + r.from + '" → "' + r.to + '" แล้ว ' + r.counts + ' รายการ' + (r.photos ? ' · รูป ' + r.photos : '') + (qn ? ' · รอส่ง ' + qn : '') +
+        (r.conflicts && r.conflicts.length ? ' ⚠ ช่องที่ชื่อนี้นับซ้ำ 2 ครั้ง: ' + r.conflicts.slice(0, 5).join(', ') : ''), 7000);
+      syncStockCounts().then(renderStockIfActive, renderStockIfActive);
+    }, function (e) { msg(e.message); });
+  };
 }
 
 function renderStock() {
@@ -3640,6 +3669,12 @@ function renderStock() {
       (STKS.err ? '<div class="msg err small" role="status">' + esc(STKS.err) + '</div>' : '') +
       (sess ? stockProgressHtml() : '');
     bindStockHeader();
+    if ($('stkRename')) $('stkRename').onclick = function () {
+      var seen = {}, names = [], mp = stkByLoc();
+      ALL_LOCS.forEach(function (l) { (mp[l] ? mp[l].rounds : []).forEach(function (r) { var n = String(r.by || '').trim(); if (n && !seen[n.toLowerCase()]) { seen[n.toLowerCase()] = 1; names.push(n); } }); });
+      if (!names.length) { toast('ยังไม่มีชื่อคนนับในรอบนี้'); return; }
+      openStkRename(names.sort());
+    };
     return;
   }
   if (!STK.cur || ALL_LOCS.indexOf(STK.cur) < 0) STK.cur = ALL_LOCS[0];
