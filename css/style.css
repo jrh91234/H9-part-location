@@ -623,3 +623,8 @@ body.tv-on { overflow: hidden; }
 .tv-pn { white-space: nowrap; text-align: right; min-width: 8.5em; }
 .tv-pp { color: var(--blue); margin-left: 4px; } .tv-pp.ok { color: var(--green); }
 .tv-ps { grid-column: 2 / 4; font-size: .8em; color: #666; margin-top: -3px; }
+
+/* ช่องที่มีหมายเหตุของคนนับ: สามเหลี่ยมแดงมุมขวาบน (เหมือน note ใน Excel) */
+.stk-bay-cell.has-note, .rc.has-note { position: relative; }
+.stk-bay-cell.has-note::after, .rc.has-note::after { content: ''; position: absolute; top: 0; right: 0; border-style: solid; border-width: 0 14px 14px 0; border-color: transparent #e00 transparent transparent; pointer-events: none; z-index: 2; }
+.rc.has-note::after { border-width: 0 8px 8px 0; }
