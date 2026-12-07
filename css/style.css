@@ -604,3 +604,11 @@ body.tv-on { overflow: hidden; }
 .lang-pick{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:8px 12px}
 .lang-pick .chip{min-width:64px;background:#eef2f8;color:#1f3b63;border:1px solid #c9d4e5}
 .lang-pick .chip.on{background:#1f5fbf;color:#fff;border-color:#1f5fbf}
+
+/* TV: บาร์ breakdown ตามจำนวนครั้งที่นับ (แยกจากบาร์ความคืบหน้า) */
+.tv-bar2 { height: clamp(14px, 1.5vw, 26px); margin-top: 8px; }
+.tv-bar2 i { display: flex; align-items: center; justify-content: center; color: #fff; font-style: normal; font-weight: 800; font-size: clamp(10px, 1vw, 16px); overflow: hidden; }
+.tv-bd-leg { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 4px; font-size: clamp(11px, 1vw, 16px); }
+.tv-bd-leg span { display: inline-flex; align-items: center; gap: 5px; }
+.tv-bd-leg i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; background: var(--blue); }
+.tv-bd-leg i.r2 { background: #e67e22; } .tv-bd-leg i.r3 { background: var(--red); } .tv-bd-leg i.r4 { background: #8a4fd6; }

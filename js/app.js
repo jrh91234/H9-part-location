@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261206-1410'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261207-0148'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -4297,6 +4297,12 @@ function renderTv() {
     });
   });
   var ppl = Object.keys(P).map(function (k) { return P[k]; }).sort(function (a, b) { return b.n - a.n; }).slice(0, 10);
+  // breakdown: จำนวนช่องแยกตาม "นับไปแล้วกี่ครั้ง" (1, 2, 3, 4+) — บาร์แยกจากบาร์ความคืบหน้า
+  var bd = [0, 0, 0, 0, 0], bdN = 0;
+  ALL_LOCS.forEach(function (loc) { var n = map[loc] && map[loc].rounds ? map[loc].rounds.length : 0; if (n) { bd[Math.min(n, 4)]++; bdN++; } });
+  var bdCls = ['', 'one', 'r2', 'r3', 'r4'], bdTxt = ['', 'นับ 1 ครั้ง', 'นับ 2 ครั้ง', 'นับ 3 ครั้ง', 'นับ 4+ ครั้ง'];
+  var bdBar = '<div class="ck-bar tv-bar tv-bar2">' + [1, 2, 3, 4].map(function (k) { return bd[k] ? '<i class="' + bdCls[k] + '" style="width:' + (bd[k] * 100 / (bdN || 1)) + '%">' + (bd[k] * 100 / (bdN || 1) >= 6 ? bd[k] : '') + '</i>' : ''; }).join('') + '</div>' +
+    '<div class="tv-bd-leg">' + [1, 2, 3, 4].map(function (k) { return '<span><i class="' + bdCls[k] + '"></i>' + bdTxt[k] + ' <b>' + bd[k] + '</b></span>'; }).join('') + '</div>';
   var rack = rackFramed(function (lv, c, loc) {
     var info = map[loc], k = stkColorKey(info), n = info && info.rounds ? info.rounds.length : 0;
     return { cls: (k ? 'stk-' + k : '') + (fresh[loc] ? ' tv-new' : ''), html: n ? String(n) : '' };
@@ -4305,7 +4311,7 @@ function renderTv() {
     '<div class="tv-top">' +
       '<div class="tv-title">📋 นับสต๊อก H9' + (sess ? '<br><b>' + esc(sess.title || sess.id) + '</b>' : '') + '</div>' +
       '<div class="tv-pct"><div class="tv-big">' + st.done + '<small>/' + ALL_LOCS.length + ' ช่อง</small> <span>' + pct + '%</span></div>' +
-        '<div class="ck-bar tv-bar"><i class="ok" style="width:' + (st.ok * 100 / N) + '%"></i><i class="one" style="width:' + (st.one * 100 / N) + '%"></i><i class="ng" style="width:' + (st.diff * 100 / N) + '%"></i></div></div>' +
+        '<div class="ck-bar tv-bar"><i class="ok" style="width:' + (st.ok * 100 / N) + '%"></i><i class="one" style="width:' + (st.one * 100 / N) + '%"></i><i class="ng" style="width:' + (st.diff * 100 / N) + '%"></i></div>' + bdBar + '</div>' +
       '<div class="tv-chips"><span>✅ ยืนยันแล้ว <b>' + st.ok + '</b></span><span>1️⃣ นับ 1 ครั้ง <b>' + st.one + '</b></span><span>⚠️ ไม่ตรง <b>' + st.diff + '</b></span><span>⬜ ยังไม่นับ <b>' + st.none + '</b></span></div>' +
       '<div class="tv-clock"><span id="tvClock">' + new Date().toTimeString().slice(0, 5) + '</span>' +
         '<div class="tv-ctl"><button type="button" class="btn sm" id="tvZo" title="ย่อ">A−</button><button type="button" class="btn sm" id="tvZi" title="ขยาย">A+</button>' +
