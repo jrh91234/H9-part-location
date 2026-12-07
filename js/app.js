@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261207-0912'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261207-0916'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3547,10 +3547,11 @@ function stkColorKey(info) {
   var n = info.rounds.length;
   return n === 1 ? 'r1' : n === 2 ? 'r2' : n === 3 ? 'r3' : 'r4';
 }
+function stkHasNote(info) { return !!(info && info.rounds && info.rounds.some(function (r) { return r.note && String(r.note).trim(); })); }
 function stkRackHtml(map) {
   return rackFramed(function (lv, c, loc) {
     var info = map[loc], k = stkColorKey(info), n = info && info.rounds ? info.rounds.length : 0;
-    return { cls: (k ? 'stk-' + k : '') + (STK.cur === loc ? ' on' : ''), attr: ' data-stk="' + esc(loc) + '"', html: n ? String(n) : '' };
+    return { cls: (k ? 'stk-' + k : '') + (STK.cur === loc ? ' on' : '') + (stkHasNote(info) ? ' has-note' : ''), attr: ' data-stk="' + esc(loc) + '"', html: n ? String(n) : '' };
   }, { cls: 'ck stk-rk', clickable: true });
 }
 
@@ -4209,7 +4210,7 @@ function renderStock() {
         if (c > (LEVELS[lv] || 0)) { row += '<div class="stk-bay-void"></div>'; continue; }
         var loc = 'H9-L' + lv + '-' + ('0' + c).slice(-2);
         var info = curMap[loc], ck = stkColorKey(info), n = info && info.rounds ? info.rounds.length : 0, lp = byLoc[loc];
-        row += '<button type="button" class="stk-bay-cell' + (ck ? ' ' + ck : '') + (STK.cur === loc ? ' cur' : '') + '" data-stkbay="' + esc(loc) + '">' +
+        row += '<button type="button" class="stk-bay-cell' + (ck ? ' ' + ck : '') + (STK.cur === loc ? ' cur' : '') + (stkHasNote(info) ? ' has-note' : '') + '" data-stkbay="' + esc(loc) + '">' +
           '<b>L' + lv + '-' + ('0' + c).slice(-2) + '</b>' +
           '<small>' + (n ? (info.status === 'ok' ? '✅ ' : '') + n + ' ครั้ง' : (lp ? esc(lp.code) : 'ว่าง')) + '</small>' +
         '</button>';
