@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261207-0925'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261207-0928'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -4059,11 +4059,18 @@ function renderStock() {
     b.onclick = function () {
       var rnd = Number(b.getAttribute('data-stkadopt')), cancel = !!(info.adopted && info.adopted[0] === rnd);
       if (!apiUrl() || !adminPin()) { toast('ต้องใส่รหัสแอดมินใน ⚙ ตั้งค่า และเชื่อมเซิร์ฟเวอร์'); return; }
-      if (!confirm(cancel ? 'ยกเลิกการยึดยอดครั้งที่ ' + rnd + ' ของ ' + shortLoc(cur) + '?' : 'ยึดยอดครั้งที่ ' + rnd + ' เป็นยอดจริงของ ' + shortLoc(cur) + ' แล้วถือว่าจบ?')) return;
-      var sid = STK.sid;
-      api('setStockAdopt', adminPin(), userName(), sid, cur, cancel ? 0 : rnd).then(function (a) {
-        STKS.adopt[sid] = a || {}; jset('h9pl_stkadopt_' + sid, STKS.adopt[sid]); renderStock(); toast(cancel ? 'ยกเลิกการยึดยอดแล้ว' : 'ยึดยอดครั้งที่ ' + rnd + ' แล้ว');
-      }, function (e) { beep && beep(false); toast(e.message || String(e), 3500); });
+      var rec = rounds.filter(function (x) { return x.round === rnd; })[0], sid = STK.sid;
+      openModal('<h3>📌 ' + (cancel ? 'ยกเลิกการยึดยอด' : 'ยืนยันยึดยอดครั้งที่ ' + rnd) + '</h3>' +
+        '<p><b>' + esc(shortLoc(cur)) + '</b>' + (rec ? '<br>ครั้งที่ ' + rnd + ' = <b>' + fmtQ(rec.qty) + '</b> (นับโดย ' + esc(rec.by) + ')' : '') + '</p>' +
+        '<p class="small muted">' + (cancel ? 'กลับไปใช้การตัดสินแบบปกติ (เทียบกันเอง)' : 'ใช้ยอดนี้เป็นยอดจริงของช่อง แล้วถือว่า <b>จบ (สีเขียว)</b> · บันทึกว่าตัดสินโดย <b>' + esc(userName()) + '</b>') + '</p>' +
+        '<div class="actions"><button type="button" class="btn primary" id="adOk">' + (cancel ? 'ยืนยันยกเลิก' : '✔ ยืนยัน ยึดยอดนี้') + '</button><button type="button" class="btn" id="mCancel">ยกเลิก</button></div>');
+      $('mCancel').onclick = closeModal;
+      $('adOk').onclick = function () {
+        this.disabled = true;
+        api('setStockAdopt', adminPin(), userName(), sid, cur, cancel ? 0 : rnd).then(function (a) {
+          STKS.adopt[sid] = a || {}; jset('h9pl_stkadopt_' + sid, STKS.adopt[sid]); closeModal(); renderStock(); toast(cancel ? 'ยกเลิกการยึดยอดแล้ว' : 'ยึดยอดครั้งที่ ' + rnd + ' แล้ว');
+        }, function (e) { $('adOk').disabled = false; beep(false); toast(e.message || String(e), 3500); });
+      };
     };
   });
   Array.prototype.forEach.call(document.querySelectorAll('[data-stkdel]'), function (b) {
