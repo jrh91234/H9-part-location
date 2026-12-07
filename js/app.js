@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261207-0244'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261207-0612'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3782,7 +3782,40 @@ function stkPeopleHtml(map) {
     list.map(function (o) {
       return '<tr' + (o.name.toLowerCase() === me ? ' class="me"' : '') + '><td>👤 ' + esc(o.name) + '</td><td>' + o.r1 + '</td><td>' + o.r2 + '</td><td>' + o.r3 + '</td><td><b>' + o.total + '</b></td><td class="small muted">' + esc(String(o.last).replace('T', ' ').slice(11, 16)) + '</td></tr>';
     }).join('') + '</tbody></table><div class="small muted">นับเป็นจำนวนช่อง (รวมรายการในเครื่องที่รอส่ง)</div>' +
-    '<div class="actions"><button type="button" class="btn sm" id="stkRename">✏️ เปลี่ยนชื่อคนนับ (แอดมิน)</button></div></div>';
+    '<div class="actions"><button type="button" class="btn sm" id="stkAcc">📊 สรุปคนนับผิด</button> <button type="button" class="btn sm" id="stkRename">✏️ เปลี่ยนชื่อคนนับ (แอดมิน)</button></div></div>';
+}
+// สรุปความแม่นยำรายคน: อิงเฉพาะช่องที่ "ยืนยันตรงแล้ว" (ครั้งล่าสุดตรงกับครั้งก่อนหน้า) · ยอดถูก = ยอดที่ยืนยัน
+// ทุกครั้งที่นับในช่องนั้นแล้วยอดไม่เท่ายอดถูก = นับผิด 1 ครั้ง · diff = ยอดที่นับ − ยอดถูก (ติดลบ = นับขาด)
+function stkAccuracy(map) {
+  var per = {}, bins = 0;
+  ALL_LOCS.forEach(function (loc) {
+    var info = map[loc]; if (!info || info.status !== 'ok') return;
+    var rs = info.rounds.filter(function (r) { return !r.pending; }); if (rs.length < 2) rs = info.rounds;
+    var ref = Number(info.latest.qty); if (isNaN(ref)) return; bins++;
+    rs.forEach(function (r) {
+      var n = String(r.by || '').trim() || '(ไม่ระบุชื่อ)', k = n.toLowerCase(), q = Number(r.qty); if (isNaN(q)) return;
+      var o = per[k] || (per[k] = { name: n, lines: 0, wrong: 0, abs: 0, inc: [] });
+      o.lines++;
+      if (Math.abs(q - ref) >= 1e-6) { o.wrong++; o.abs += Math.abs(q - ref); o.inc.push({ loc: loc, round: r.round, code: r.code || (info.latest.code || ''), counted: q, right: ref, diff: q - ref }); }
+    });
+  });
+  return { list: Object.keys(per).map(function (k) { return per[k]; }).sort(function (a, b) { return b.wrong - a.wrong || b.abs - a.abs; }), bins: bins };
+}
+function openStkAccuracy() {
+  var A = stkAccuracy(stkByLoc());
+  function f(n) { return (Math.round(n * 1000) / 1000).toLocaleString('en-US'); }
+  function sg(n) { return (n > 0 ? '+' : n < 0 ? '−' : '') + f(Math.abs(n)); }
+  var body = !A.list.length ? '<p class="muted">ยังไม่มีช่องที่ยืนยันตรงแล้ว จึงยังสรุปไม่ได้</p>' :
+    '<table class="stk-ptable"><thead><tr><th>คนนับ</th><th>ตรวจ<br>(ครั้ง)</th><th>นับผิด<br>(ครั้ง)</th><th>ผิด %</th><th>diff รวม<br>(สัมบูรณ์)</th></tr></thead><tbody>' +
+    A.list.map(function (o) {
+      return '<tr><td><b>👤 ' + esc(o.name) + '</b></td><td>' + o.lines + '</td><td><b' + (o.wrong ? ' style="color:var(--red)"' : '') + '>' + o.wrong + '</b></td><td>' + (o.lines ? Math.round(o.wrong / o.lines * 1000) / 10 : 0) + '%</td><td>' + (o.wrong ? f(o.abs) : '—') + '</td></tr>' +
+        (o.inc.length ? '<tr><td colspan="5" class="small"><details><summary>ดูรายการที่ผิด (' + o.inc.length + ')</summary>' +
+          o.inc.map(function (i) { return '<div>• ' + esc(shortLoc(i.loc)) + ' · ครั้งที่ ' + esc(String(i.round)) + (i.code ? ' · <b>' + esc(i.code) + '</b>' : '') + ' — นับ ' + f(i.counted) + ' ถูก ' + f(i.right) + ' <b style="color:var(--red)">diff ' + sg(i.diff) + '</b></div>'; }).join('') +
+          '</details></td></tr>' : '');
+    }).join('') + '</tbody></table>';
+  openModal('<h3>📊 สรุปความแม่นยำการนับรายคน</h3><p class="small muted">อิงจาก <b>' + A.bins + '</b> ช่องที่ยืนยันตรงแล้ว · ยอดถูก = ยอดที่ยืนยัน · diff = ยอดที่นับ − ยอดถูก (ติดลบ = นับขาด)</p>' + body +
+    '<div class="actions"><button class="btn primary" id="accOk">ปิด</button></div>');
+  $('accOk').onclick = closeModal;
 }
 // แอดมิน: แก้ชื่อคนนับที่ใส่ผิด → แทนทุกรายการ (ทุกรอบ) ในชีต + คิวรอส่งในเครื่อง
 function openStkRename(names) {
@@ -3828,6 +3861,7 @@ function renderStock() {
     Array.prototype.forEach.call(document.querySelectorAll('[data-stknp]'), function (b) {
       b.onclick = function () { STK.cur = b.getAttribute('data-stknp'); STKS.draft = null; STKS.unlockLoc = ''; STKS.view = 'count'; saveStk(); renderStock(); window.scrollTo(0, 0); };
     });
+    if ($('stkAcc')) $('stkAcc').onclick = openStkAccuracy;
     if ($('stkRename')) $('stkRename').onclick = function () {
       var seen = {}, names = [], mp = stkByLoc();
       ALL_LOCS.forEach(function (l) { (mp[l] ? mp[l].rounds : []).forEach(function (r) { var n = String(r.by || '').trim(); if (n && !seen[n.toLowerCase()]) { seen[n.toLowerCase()] = 1; names.push(n); } }); });
