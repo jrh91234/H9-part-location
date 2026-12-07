@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261207-0148'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261207-0244'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3703,25 +3703,29 @@ function stkElapsedHtml(times, remaining) {
   return '<div style="margin-bottom:4px">⏳ ' + (remaining ? 'ใช้เวลานับไปแล้ว' : 'ใช้เวลานับทั้งหมด') + ' <b>' + dur(etaWorkMin(a, b, spans)) + '</b> (เวลางาน)' +
     ' <span class="small muted">· เริ่ม ' + st + (remaining ? ' ถึงตอนนี้' : ' ถึง ' + en) + ' · รวมเวลาจริง ' + dur((b - a) / 60000) + '</span></div>';
 }
-function stockProgressHtml() {
-  var map = stkByLoc(), stats = stkStats(map);
-  var passes = [
-    { label: 'นับ 1', scope: 'ทุกช่องในรอบ', done: 0, total: ALL_LOCS.length },
-    { label: 'นับ 2', scope: 'ช่องที่นับ 1 แล้ว', done: 0, total: 0 },
-    { label: 'นับ 3', scope: 'ช่องที่ยอดนับ 1 และ 2 ไม่ตรงกัน', done: 0, total: 0 }
+// ความคืบหน้าแยกตามครั้งที่นับ: นับ 1 และนับ 2 คิดจากทุกช่อง · นับ 3 คิดจากช่องที่นับ 1 กับ 2 ไม่ตรงกัน
+// นับตามลำดับครั้งที่เหลืออยู่จริง (เลขรอบอาจข้ามได้ถ้ามีการลบ) → ตรงกับตัวเลขบนผัง
+function stkPasses(map) {
+  var N = ALL_LOCS.length, passes = [
+    { label: 'นับ 1', scope: 'ทุกช่อง', done: 0, total: N },
+    { label: 'นับ 2', scope: 'ทุกช่อง', done: 0, total: N },
+    { label: 'นับ 3', scope: 'ช่องที่นับ 1 กับ 2 ไม่ตรงกัน', done: 0, total: 0, ng: 0 }
   ];
   ALL_LOCS.forEach(function (loc) {
-    // นับตามลำดับครั้งที่เหลืออยู่จริง (เลขรอบอาจข้ามได้ถ้ามีการลบ) → ตรงกับตัวเลขบนผัง
-    var rounds = map[loc].rounds, first = rounds[0], second = rounds[1];
+    var rounds = map[loc] ? map[loc].rounds : [], first = rounds[0], second = rounds[1];
     if (!first) return;
     passes[0].done++;
-    passes[1].total++;
     if (!second) return;
     passes[1].done++;
     if (stkSameQty(first, second)) return;
     passes[2].total++;
-    if (rounds.length >= 3) passes[2].done++;
+    if (rounds.length >= 3) { passes[2].done++; if (map[loc].status !== 'ok') passes[2].ng++; }
   });
+  return passes;
+}
+function stockProgressHtml() {
+  var map = stkByLoc(), stats = stkStats(map);
+  var passes = stkPasses(map);
   var queued = STKQ.filter(function (op) { return op.sid === STK.sid; }).length;
   if (apiUrl() && !store('h9pl_stkrows_' + STK.sid) && !queued) {
     return '<div class="msg idle">' + (STKS.err ? 'ยังไม่มีผลนับที่บันทึกไว้ในเครื่อง' : 'กำลังโหลดผลนับ…') + '</div>';
@@ -4297,12 +4301,15 @@ function renderTv() {
     });
   });
   var ppl = Object.keys(P).map(function (k) { return P[k]; }).sort(function (a, b) { return b.n - a.n; }).slice(0, 10);
-  // breakdown: จำนวนช่องแยกตาม "นับไปแล้วกี่ครั้ง" (1, 2, 3, 4+) — บาร์แยกจากบาร์ความคืบหน้า
-  var bd = [0, 0, 0, 0, 0], bdN = 0;
-  ALL_LOCS.forEach(function (loc) { var n = map[loc] && map[loc].rounds ? map[loc].rounds.length : 0; if (n) { bd[Math.min(n, 4)]++; bdN++; } });
-  var bdCls = ['', 'one', 'r2', 'r3', 'r4'], bdTxt = ['', 'นับ 1 ครั้ง', 'นับ 2 ครั้ง', 'นับ 3 ครั้ง', 'นับ 4+ ครั้ง'];
-  var bdBar = '<div class="ck-bar tv-bar tv-bar2">' + [1, 2, 3, 4].map(function (k) { return bd[k] ? '<i class="' + bdCls[k] + '" style="width:' + (bd[k] * 100 / (bdN || 1)) + '%">' + (bd[k] * 100 / (bdN || 1) >= 6 ? bd[k] : '') + '</i>' : ''; }).join('') + '</div>' +
-    '<div class="tv-bd-leg">' + [1, 2, 3, 4].map(function (k) { return '<span><i class="' + bdCls[k] + '"></i>' + bdTxt[k] + ' <b>' + bd[k] + '</b></span>'; }).join('') + '</div>';
+  // 3 บาร์แยกกัน: นับ 1 / นับ 2 (จากทุกช่อง) · นับ 3 (จากช่องที่นับ 1 กับ 2 ไม่ตรงกัน)
+  var PS = stkPasses(map), pCls = ['p1', 'p2', 'p3'];
+  var bdBar = '<div class="tv-passes">' + PS.map(function (p, i) {
+    var w = p.total ? p.done * 100 / p.total : 0, full = p.total && p.done >= p.total;
+    return '<div class="tv-pass"><span class="tv-pl">' + p.label + '</span>' +
+      '<div class="ck-bar tv-bar2"><i class="' + (full ? 'ok' : pCls[i]) + '" style="width:' + w + '%"></i></div>' +
+      '<span class="tv-pn"><b>' + p.done + '</b>/' + p.total + ' <b class="tv-pp' + (full ? ' ok' : '') + '">' + (p.total ? Math.floor(w) + '%' : '–') + '</b></span>' +
+      (i === 2 ? '<span class="tv-ps">' + (p.total ? 'จากช่องที่นับ 1 กับ 2 ไม่ตรง' + (p.ng ? ' · นับ 3 แล้วยังไม่ตรง ' + p.ng : '') : 'ยังไม่มีช่องที่ต้องนับ 3') + '</span>' : '') + '</div>';
+  }).join('') + '</div>';
   var rack = rackFramed(function (lv, c, loc) {
     var info = map[loc], k = stkColorKey(info), n = info && info.rounds ? info.rounds.length : 0;
     return { cls: (k ? 'stk-' + k : '') + (fresh[loc] ? ' tv-new' : ''), html: n ? String(n) : '' };
@@ -4311,7 +4318,7 @@ function renderTv() {
     '<div class="tv-top">' +
       '<div class="tv-title">📋 นับสต๊อก H9' + (sess ? '<br><b>' + esc(sess.title || sess.id) + '</b>' : '') + '</div>' +
       '<div class="tv-pct"><div class="tv-big">' + st.done + '<small>/' + ALL_LOCS.length + ' ช่อง</small> <span>' + pct + '%</span></div>' +
-        '<div class="ck-bar tv-bar"><i class="ok" style="width:' + (st.ok * 100 / N) + '%"></i><i class="one" style="width:' + (st.one * 100 / N) + '%"></i><i class="ng" style="width:' + (st.diff * 100 / N) + '%"></i></div>' + bdBar + '</div>' +
+        bdBar + '</div>' +
       '<div class="tv-chips"><span>✅ ยืนยันแล้ว <b>' + st.ok + '</b></span><span>1️⃣ นับ 1 ครั้ง <b>' + st.one + '</b></span><span>⚠️ ไม่ตรง <b>' + st.diff + '</b></span><span>⬜ ยังไม่นับ <b>' + st.none + '</b></span></div>' +
       '<div class="tv-clock"><span id="tvClock">' + new Date().toTimeString().slice(0, 5) + '</span>' +
         '<div class="tv-ctl"><button type="button" class="btn sm" id="tvZo" title="ย่อ">A−</button><button type="button" class="btn sm" id="tvZi" title="ขยาย">A+</button>' +
