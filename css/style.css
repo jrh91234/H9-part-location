@@ -612,3 +612,14 @@ body.tv-on { overflow: hidden; }
 .tv-bd-leg span { display: inline-flex; align-items: center; gap: 5px; }
 .tv-bd-leg i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; background: var(--blue); }
 .tv-bd-leg i.r2 { background: #e67e22; } .tv-bd-leg i.r3 { background: var(--red); } .tv-bd-leg i.r4 { background: #8a4fd6; }
+
+/* TV: 3 บาร์แยกตามครั้งที่นับ */
+.tv-passes { display: grid; gap: 6px; margin-top: 6px; }
+.tv-pass { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 4px 10px; font-size: clamp(12px, 1.1vw, 18px); }
+.tv-pl { font-weight: 800; min-width: 3.2em; }
+.tv-pass .tv-bar2 { margin-top: 0; }
+.tv-pass .tv-bar2 i.p1 { background: var(--blue); } .tv-pass .tv-bar2 i.p2 { background: #e67e22; } .tv-pass .tv-bar2 i.p3 { background: var(--red); }
+.tv-pass .tv-bar2 i.ok { background: var(--green); }
+.tv-pn { white-space: nowrap; text-align: right; min-width: 8.5em; }
+.tv-pp { color: var(--blue); margin-left: 4px; } .tv-pp.ok { color: var(--green); }
+.tv-ps { grid-column: 2 / 4; font-size: .8em; color: #666; margin-top: -3px; }
