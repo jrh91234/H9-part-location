@@ -628,3 +628,5 @@ body.tv-on { overflow: hidden; }
 .stk-bay-cell.has-note, .rc.has-note { position: relative; }
 .stk-bay-cell.has-note::after, .rc.has-note::after { content: ''; position: absolute; top: 0; right: 0; border-style: solid; border-width: 0 14px 14px 0; border-color: transparent #e00 transparent transparent; pointer-events: none; z-index: 2; }
 .rc.has-note::after { border-width: 0 8px 8px 0; }
+
+.tv-rk .rc.has-note::after { border-width: 0 14px 14px 0; }
