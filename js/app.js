@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261207-0859'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261207-0912'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3231,14 +3231,14 @@ function exportStockXlsx(links) {
   ALL_LOCS.forEach(function (l) {
     var m = l.match(/L(\d+)-(\d+)/), lv = +m[1], col = +m[2], p = byLoc[l], info = map[l] || { rounds: [], status: 'none' }, la = info.latest;
     var code = (la && la.code) || (p ? p.code : ''), kq = haveKd && code ? kdH9Qty(code) : '';
-    s1.push([l, lv, col, bayOf(col), code, p ? p.spec || '' : '', p ? p.name : '', p ? 'Line ' + p.line : '', stLbl[info.status] || info.status,
+    s1.push([l, lv, col, bayOf(col), code, p ? p.spec || '' : '', p ? p.name : '', p ? 'Line ' + p.line : '', info.adopted ? '📌 แอดมินตัดสิน (ยึดครั้งที่ ' + info.adopted[0] + ')' : stLbl[info.status] || info.status,
       la ? Number(la.qty) : '', partUnit(p) || '', info.rounds.length].concat([].concat.apply([], RN.map(function (_, k) {
         var r = info.rounds[k]; if (!r) return ['', '', '', '', '', ''];
         var c = stkSplitCalc(r.calc); return [Number(r.qty), c.boxes, c.per, c.rem, r.calc || '', r.by || ''];
       })))
       .concat([la ? la.by : '', la ? String(la.at).replace('T', ' ').slice(0, 16) : ''])
       .concat(haveKd ? [kq, la && kq !== '' ? Number(la.qty) - kq : ''] : [])
-      .concat([la ? la.note || '' : '', info.rounds.some(function (r) { return r.photo; }) ? 'มี' : ''])
+      .concat([[la ? la.note || '' : '', info.adopted ? 'ยอดนี้อ้างอิงจากการตัดสินใจของแอดมิน: ยึดครั้งที่ ' + info.adopted[0] + ' · ตัดสินใจโดย ' + (info.adopted[1] || '-') + (info.adopted[2] ? ' · ' + String(info.adopted[2]).replace('T', ' ').slice(0, 16) : '') : ''].filter(String).join(' | '), info.rounds.some(function (r) { return r.photo; }) ? 'มี' : ''])
       .concat(RN.map(function (_, k) { // ลิงก์รูปแยกตามครั้งที่นับ (ครั้งที่ 1, 2, ...)
         var r = info.rounds[k], ps = r && links[l + '|' + r.round];
         return ps && ps.length ? stkPhotoCell(ps[0], 'ดูรูป ครั้งที่ ' + r.round + (ps.length > 1 ? ' (' + ps.length + ' รูป)' : '')) : '';
