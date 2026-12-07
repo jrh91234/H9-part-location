@@ -39,7 +39,7 @@ const API_ACTIONS = { ping: ping, checkPin: checkPin, renameStockCounter: rename
   getPicks: getPicks, pickItem: pickItem, unpickItem: unpickItem, resetPicks: resetPicks,
   getPickStats: getPickStats, getPickDetail: getPickDetail, getPickJobs: getPickJobs, createPickJob: createPickJob, closePickJob: closePickJob,
   getStockSessions: getStockSessions, createStockSession: createStockSession, closeStockSession: closeStockSession, reopenStockSession: reopenStockSession,
-  deleteStockSession: deleteStockSession, getStockCounts: getStockCounts, getStockPhoto: getStockPhoto, getStockPhotoLinks: getStockPhotoLinks, checkDrive: checkDrive, addStockCount: addStockCount, deleteStockCount: deleteStockCount };
+  deleteStockSession: deleteStockSession, getStockCounts: getStockCounts, getStockPhoto: getStockPhoto, getStockPhotoLinks: getStockPhotoLinks, checkDrive: checkDrive, addStockCount: addStockCount, deleteStockCount: deleteStockCount, getStockAdopts: getStockAdopts, setStockAdopt: setStockAdopt };
 
 function doPost(e) {
   let out;
@@ -672,6 +672,43 @@ function getStockCounts(sessionId) {
   if (!sessionId) return [];
   requireStockSessionNotDeleted_(readStkSess_(stkSessSheet_()).find(function (r) { return r.id === sessionId; }));
   return publicStkCnt_(readStkCnt_(stkCntSheet_(), sessionId));
+}
+
+// ===== แอดมินเลือก "ยึดยอดครั้งที่ N" ของช่อง (ใช้ตัดสินเมื่อแต่ละครั้งไม่ตรงกัน) =====
+const STK_ADOPT_SHEET = 'StockAdopt';
+function stkAdoptMap_(sessionId) {
+  const sh = book_().getSheetByName(STK_ADOPT_SHEET), out = {};
+  if (!sh || sh.getLastRow() < 2) return out;
+  sh.getRange(2, 1, sh.getLastRow() - 1, 5).getValues().forEach(function (r) {
+    if (String(r[0]) !== sessionId) return;
+    const rd = Number(r[2]) || 0, loc = String(r[1] || '');
+    if (rd > 0) out[loc] = [rd, String(r[3] || ''), String(r[4] || '')]; else delete out[loc]; // รอบ 0 = ยกเลิก
+  });
+  return out;
+}
+function getStockAdopts(sessionId) {
+  sessionId = cleanId_(sessionId, 40);
+  return sessionId ? stkAdoptMap_(sessionId) : {};
+}
+/** round 0 = ยกเลิกการยึด */
+function setStockAdopt(pin, by, sessionId, loc, round) {
+  requirePin_(pin);
+  by = cleanBy_(by); sessionId = cleanId_(sessionId, 40); loc = String(loc || '').trim().toUpperCase();
+  if (!sessionId) throw new Error('ยังไม่ได้เลือกรอบนับสต๊อก');
+  if (!LOC_RE.test(loc)) throw new Error('รูปแบบ Location ไม่ถูกต้อง: ' + loc);
+  round = Math.max(0, Math.min(99, Math.floor(Number(round) || 0)));
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const ss = book_();
+    let sh = ss.getSheetByName(STK_ADOPT_SHEET);
+    if (!sh) { sh = ss.insertSheet(STK_ADOPT_SHEET); sh.appendRow(['session', 'location', 'round', 'by', 'at']); sh.setFrozenRows(1); sh.getRange(1, 1, sh.getMaxRows(), 5).setNumberFormat('@'); }
+    sh.appendRow([sessionId, loc, String(round), by, now_()]);
+    logSheet_().appendRow([now_(), by, round ? 'adopt_stock_round' : 'unadopt_stock_round', loc, sessionId, '', round ? 'ครั้งที่ ' + round : '']);
+    return stkAdoptMap_(sessionId);
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 /**
