@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261207-0612'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261207-0859'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3110,7 +3110,7 @@ function pickCamStatus() {
 var STK = jget('h9pl_stock') || { sid: '', cur: '', f: 'none', auto: false };
 var STK_SESS = jget('h9pl_stksess') || [];
 var STKQ = jget('h9pl_stockq') || [];
-var STKS = { loading: false, err: '', at: 0, busy: null, busySid: '', rows: {}, draft: null, view: 'count' };
+var STKS = { adopt: {}, loading: false, err: '', at: 0, busy: null, busySid: '', rows: {}, draft: null, view: 'count' };
 var STK_DELETED_MSG = 'รอบนับสต๊อกนี้ถูกลบแล้ว';
 function saveStk() { jset('h9pl_stock', STK); }
 function stkRowsOf(sid) {
@@ -3142,6 +3142,11 @@ function stkWalkOrder() {
   return list;
 }
 
+function stkAdoptOf(sid) {
+  if (!sid) return {};
+  if (!STKS.adopt[sid]) STKS.adopt[sid] = jget('h9pl_stkadopt_' + sid) || {};
+  return STKS.adopt[sid];
+}
 function stkSameQty(a, b) { return Math.abs(Number(a.qty) - Number(b.qty)) < 1e-6; }
 // ผู้ที่ปลดล็อกเมนู ⚙ ตั้งค่า (ใส่รหัสแล้วในแท็บนี้) ดูยอดของทุกคนได้ ไม่ซ่อนแบบ Blind
 function stkCanShowQty(info, count) { return info.status === 'ok' || count.by === userName() || !!adminPin(); }
@@ -3166,6 +3171,8 @@ function stkByLoc() {
   Object.keys(m).forEach(function (l) {
     var rs = m[l].rounds.sort(function (a, b) { return a.round - b.round; });
     if (!rs.length) return;
+    var ad = stkAdoptOf(sid)[l];
+    if (ad) { var ar = rs.filter(function (x) { return x.round === ad[0]; })[0]; if (ar) { m[l].latest = ar; m[l].status = 'ok'; m[l].adopted = ad; return; } }
     m[l].latest = rs[rs.length - 1];
     if (rs.length === 1) m[l].status = 'one';
     else {
@@ -3315,13 +3322,14 @@ function syncStockCounts() {
   var hadCache = store('h9pl_stkrows_' + sid) !== null;
   STKS.busy = next().then(function () { return api('getStockCounts', sid); }).then(function (rows) {
     STKS.busy = null;
-    var before = JSON.stringify(stkRowsOf(sid));
+    var before = JSON.stringify(stkRowsOf(sid)) + JSON.stringify(STKS.adopt[sid] || {});
     setStkRows(sid, rows || []);
+    api('getStockAdopts', sid).then(function (a) { STKS.adopt[sid] = a || {}; jset('h9pl_stkadopt_' + sid, STKS.adopt[sid]); if (STK.sid === sid && S.tab === 'stock' && $('modal').classList.contains('hidden') && before !== JSON.stringify(stkRowsOf(sid)) + JSON.stringify(STKS.adopt[sid])) renderStock(); }, function () { /* เซิร์ฟเวอร์ยังเป็นรุ่นเก่า */ });
     if (STK.sid !== sid) return;
     var hadError = STKS.err;
     STKS.err = ''; STKS.at = Date.now();
     if (S.tab === 'stock' && $('modal').classList.contains('hidden') &&
-        (before !== JSON.stringify(stkRowsOf(sid)) ||
+        (before !== JSON.stringify(stkRowsOf(sid)) + JSON.stringify(STKS.adopt[sid] || {}) ||
           (STKS.view === 'progress' && (!hadCache || hadError || queued !== STKQ.length)))) renderStock();
   }, function (e) {
     STKS.busy = null;
@@ -3913,7 +3921,8 @@ function renderStock() {
   var lockForm = !closed && info.status === 'ok' && !unlocked;
 
   var verdictHtml = '';
-  if (info.status === 'ok') verdictHtml = '<div class="stk-verdict ok">✅ ยอดตรงกันแล้ว = <b>' + fmtQ(info.latest.qty) + '</b> (จบงานช่องนี้)</div>';
+  if (info.adopted) verdictHtml = '<div class="stk-verdict ok">📌 แอดมินยึดยอดครั้งที่ ' + info.adopted[0] + ' = <b>' + fmtQ(info.latest.qty) + '</b> (โดย ' + esc(info.adopted[1] || '-') + ') (จบงานช่องนี้)</div>';
+  else if (info.status === 'ok') verdictHtml = '<div class="stk-verdict ok">✅ ยอดตรงกันแล้ว = <b>' + fmtQ(info.latest.qty) + '</b> (จบงานช่องนี้)</div>';
   else if (info.status === 'diff') verdictHtml = '<div class="stk-verdict diff">⚠️ รอบที่ 1–' + rounds.length + ' ยอดยังไม่ตรงกัน — กรุณานับครั้งที่ ' + nextRound + ' เพื่อยืนยัน</div>';
   else if (info.status === 'one') verdictHtml = '<div class="stk-verdict one">⚠️ ช่องนี้มีคนนับรอบที่ 1 แล้ว (โดย <b>' + esc(rounds[0].by) + '</b>) — หากต้องการนับรอบที่ 2 กรอกยอดด้านล่าง</div>';
 
@@ -3929,6 +3938,7 @@ function renderStock() {
         : '<span class="small muted">🔒 ซ่อนยอด (Blind)</span>') +
       (r.photo ? '<button type="button" class="stk-ph" data-stkph="' + r.round + '" aria-label="ดูรูป">📷' + (r.photo > 1 ? r.photo : '') + '</button>' : '') +
       '<span class="stk-rm">👤 ' + esc(r.by) + (r.pending ? ' ⏳' : '') + '<br>' + esc(String(r.at).slice(11, 16)) + '</span>' +
+      (!closed && (adminPin() || !apiUrl()) ? '<button type="button" class="stk-ph" data-stkadopt="' + r.round + '" aria-label="ยึดยอดนี้">' + (info.adopted && info.adopted[0] === r.round ? '📌✓' : '📌') + '</button>' : '') +
       (!closed ? '<button type="button" class="stk-del" data-stkdel="' + r.round + '" data-stkp="' + (r.pending ? '1' : '') + '" aria-label="ลบ">🗑</button>' : '') +
       '</div>';
   }).join('') + '</div>' : '';
@@ -4043,6 +4053,17 @@ function renderStock() {
 
   Array.prototype.forEach.call(document.querySelectorAll('[data-stkph]'), function (b) {
     b.onclick = function () { var rnd = +b.getAttribute('data-stkph'), r = rounds.filter(function (x) { return x.round === rnd; })[0]; openStkPhotos(cur, rnd, r && r.lphotos); };
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-stkadopt]'), function (b) {
+    b.onclick = function () {
+      var rnd = Number(b.getAttribute('data-stkadopt')), cancel = !!(info.adopted && info.adopted[0] === rnd);
+      if (!apiUrl() || !adminPin()) { toast('ต้องใส่รหัสแอดมินใน ⚙ ตั้งค่า และเชื่อมเซิร์ฟเวอร์'); return; }
+      if (!confirm(cancel ? 'ยกเลิกการยึดยอดครั้งที่ ' + rnd + ' ของ ' + shortLoc(cur) + '?' : 'ยึดยอดครั้งที่ ' + rnd + ' เป็นยอดจริงของ ' + shortLoc(cur) + ' แล้วถือว่าจบ?')) return;
+      var sid = STK.sid;
+      api('setStockAdopt', adminPin(), userName(), sid, cur, cancel ? 0 : rnd).then(function (a) {
+        STKS.adopt[sid] = a || {}; jset('h9pl_stkadopt_' + sid, STKS.adopt[sid]); renderStock(); toast(cancel ? 'ยกเลิกการยึดยอดแล้ว' : 'ยึดยอดครั้งที่ ' + rnd + ' แล้ว');
+      }, function (e) { beep && beep(false); toast(e.message || String(e), 3500); });
+    };
   });
   Array.prototype.forEach.call(document.querySelectorAll('[data-stkdel]'), function (b) {
     b.onclick = function () {
