@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261207-0916'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261207-0925'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -4368,7 +4368,7 @@ function renderTv() {
   }).join('') + '</div>';
   var rack = rackFramed(function (lv, c, loc) {
     var info = map[loc], k = stkColorKey(info), n = info && info.rounds ? info.rounds.length : 0;
-    return { cls: (k ? 'stk-' + k : '') + (fresh[loc] ? ' tv-new' : ''), html: n ? String(n) : '' };
+    return { cls: (k ? 'stk-' + k : '') + (fresh[loc] ? ' tv-new' : '') + (stkHasNote(info) ? ' has-note' : ''), html: n ? String(n) : '' };
   }, { cls: 'ck stk-rk tv-rk' });
   el.innerHTML =
     '<div class="tv-top">' +
