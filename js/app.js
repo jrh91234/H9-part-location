@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261208-1645'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261208-1655'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -2179,7 +2179,7 @@ function loadKd(force) {
     });
     KD.rows = rows; KD.snap = d.snapshotAt || ''; KD.loading = false; KD.checkedAt = Date.now(); kdIndexLocs();
     KD_NAMES = names; store('h9pl_kdnames', JSON.stringify(names));
-    kdSave(); kdRefresh();
+    kdSave(); kdRefresh(); kdLineSync();
   }).catch(function (e) {
     KD.loading = false; KD.err = 'ดึงยอด Kingdee ไม่ได้: ' + (e.message || e); kdRefresh();
   });
@@ -2194,6 +2194,22 @@ function kdCheck() {
     var tNew = Date.parse(r.ok && r.headers.get('Last-Modified') || ''), tOld = Date.parse(KD.lastMod || '');
     if (tNew && (!tOld || tNew - tOld > 5000)) loadKd(true);
   }, function () { KD.checking = false; KD.checkedAt = Date.now(); });
+}
+// ส่งยอด Kingdee ใน H9组装-线边库 ต่อ Part (เฉพาะ Part ในผัง) ให้ระบบเทียบรอบก่อน → ยอดเพิ่ม = WH โอนเข้า (kdin)
+var KD_LINE_WH = 'H9组装-线边库';
+function kdLineSync() {
+  if (!apiUrl() || !KD.snap || store('h9pl_kdline_sent') === KD.snap) return;
+  var sums = {};
+  Object.keys(byCode).forEach(function (c) { sums[c] = 0; });
+  Object.keys(KD.rows || {}).forEach(function (c) {
+    if (!(c in sums)) return;
+    KD.rows[c].forEach(function (r) { if (r[3] === KD_LINE_WH) sums[c] += Number(r[1]) || 0; });
+  });
+  var snap = KD.snap;
+  api('syncKdLine', userName(), snap, sums).then(function (moves) {
+    store('h9pl_kdline_sent', snap);
+    if (RF.data && moves) { RF.data.moves = moves; jset('h9pl_refill', { data: RF.data, at: RF.at }); renderRefillIfActive(); }
+  }, function () { /* ลองใหม่รอบหน้า */ });
 }
 var npFillHook = null; // ฟอร์มแจ้ง Part ใหม่ที่เปิดอยู่ → เติมชื่อใหม่เมื่อยอด Kingdee โหลดเสร็จ
 function kdRefresh() {
@@ -3415,7 +3431,7 @@ function refillRows() {
   var D = RF.data; if (!D) return [];
   var P = {};   // code → แถว
   function row(code) {
-    if (!P[code]) { var p = (byCode[code] || [])[0] || null; P[code] = { code: code, p: p, locs: [], base: 0, t0: 0, used: 0, picked: 0, refill: 0, adj: 0, resv: 0, wait: 0, jobs: [], unit: '' }; }
+    if (!P[code]) { var p = (byCode[code] || [])[0] || null; P[code] = { code: code, p: p, locs: [], base: 0, t0: 0, used: 0, picked: 0, refill: 0, appRefill: 0, kdin: 0, adj: 0, resv: 0, wait: 0, jobs: [], unit: '' }; }
     return P[code];
   }
   Object.keys(D.stock || {}).forEach(function (l) {
@@ -3424,7 +3440,9 @@ function refillRows() {
     r.t0 = Math.max(r.t0, rfTime(s.cat || s.at));
   });
   (D.picks || []).forEach(function (k) { var r = P[k.code]; if (r && rfTime(k.at) >= r.t0) r.picked += k.qty; });
-  (D.moves || []).forEach(function (m) { var r = P[m.code]; if (!r || rfTime(m.at) < r.t0) return; if (m.type === 'adjust') r.adj += m.qty; else r.refill += m.qty; });
+  (D.moves || []).forEach(function (m) { var r = P[m.code]; if (!r || rfTime(m.at) < r.t0) return; if (m.type === 'adjust') r.adj += m.qty; else if (m.type === 'kdin') r.kdin += m.qty; else r.appRefill += m.qty; });
+  // เติมจริง = ค่าที่มากกว่า ระหว่าง ที่ WH บันทึกในแอป กับ ยอดที่ Kingdee โอนเข้า 线边库 (ของชุดเดียวกัน ไม่บวกซ้ำ)
+  Object.keys(P).forEach(function (c) { var r = P[c]; r.kdin = r3(r.kdin); r.appRefill = r3(r.appRefill); r.refill = Math.max(r.appRefill, r.kdin); });
   // ใช้จริง: BOM × จำนวนที่ผลิตได้หลังเวลานับของ Part นั้น · ผลิตแล้วทั้งหมดต่อ Job (ใช้คิดยอดจอง)
   var made = {}, firstScan = {};
   if (BC.jobs && WHB) Object.keys(BC.jobs).forEach(function (k) {
@@ -3474,6 +3492,7 @@ function refillRows() {
   }).sort(function (a, b) { return (a.p && b.p ? locOrder(a.p, b.p) : a.p ? -1 : b.p ? 1 : 0) || (a.code < b.code ? -1 : 1); });
 }
 // "= 3 แพ็ค × 50" ใต้ยอดเติม (มี Packing จากการนับสต๊อก)
+function rfRefillTxt(r) { return fmtQ(r.refill) + (r.kdin ? ' (แอป ' + fmtQ(r.appRefill) + ' · Kingdee โอนเข้า ' + fmtQ(r.kdin) + ' → ใช้ค่ามากกว่า)' : ''); }
 function rfPackTxt(r) { return r.packs ? r.packs + ' แพ็ค × ' + fmtQ(r.pack) : ''; }
 function refillRowHtml(r) {
   var name = r.p ? r.p.name : extraName(r.code), stl = { low: '🔴 ต้องเติม', plan: '🟠 ไม่พอตามแผน', ok: '🟢 พอ' }[r.st];
@@ -3487,7 +3506,7 @@ function refillRowHtml(r) {
         '<span>คาดการณ์ <b class="' + (r.proj < 0 ? 'neg' : '') + '">' + esc(fmtQ(r.proj)) + '</b></span>' +
         (r.wait ? '<span>รอเริ่ม <b>' + esc(fmtQ(r.wait)) + '</b></span>' : '') +
         '<span>Min/Max <b>' + (r.min != null ? esc(fmtQ(r.min)) : '–') + ' / ' + (r.max != null ? esc(fmtQ(r.max)) : '–') + '</b></span></div>' +
-      '<div class="small muted">นับ ' + esc(fmtQ(r.base)) + ' − ใช้จริง(ผลิต) ' + esc(fmtQ(r.used)) + ' + เติม ' + esc(fmtQ(r.refill)) + (r.adj ? ' ' + (r.adj > 0 ? '+' : '−') + ' ปรับ ' + esc(fmtQ(Math.abs(r.adj))) : '') + ' ' + esc(r.unit) +
+      '<div class="small muted">นับ ' + esc(fmtQ(r.base)) + ' − ใช้จริง(ผลิต) ' + esc(fmtQ(r.used)) + ' + เติม ' + esc(rfRefillTxt(r)) + (r.adj ? ' ' + (r.adj > 0 ? '+' : '−') + ' ปรับ ' + esc(fmtQ(Math.abs(r.adj))) : '') + ' ' + esc(r.unit) +
         (r.picked ? ' · เบิกไปไลน์ ' + esc(fmtQ(r.picked)) : '') + '</div>' +
       (kdLag != null ? '<div class="small ' + (kdLag ? 'rf-kd' : 'muted') + '">Kingdee ช่องนี้ ' + esc(kdFmt(r.kd)) + (kdLag > 0 ? ' · Kingdee ยังไม่ตัด ' + esc(fmtQ(kdLag)) : kdLag < 0 ? ' · Kingdee น้อยกว่าระบบ ' + esc(fmtQ(-kdLag)) : ' · ตรงกัน ✓') + '</div>' : '') +
     '</div></div></div>';
@@ -3693,7 +3712,7 @@ function openRefillItem(r) {
   openModal('<h3>🚚 ' + esc(r.code) + '</h3><div>' + esc(r.p ? r.p.name : extraName(r.code)) + ' · ' + r.locs.map(shortLoc).join(', ') + '</div>' +
     '<div class="rf-nums"><span>คงเหลือ <b>' + esc(fmtQ(r.onhand)) + '</b></span><span>จอง <b>' + esc(fmtQ(r.resv)) + '</b></span><span>คาดการณ์ <b>' + esc(fmtQ(r.proj)) + '</b></span><span>รอเริ่ม <b>' + esc(fmtQ(r.wait)) + '</b></span></div>' +
     '<div class="small muted">คาดการณ์ = คงเหลือ − จอง → ยอดที่จะเหลือในช่อง เมื่อ Job ที่เริ่มแล้วผลิตครบแผน (ติดลบ = ของไม่พอ)</div>' +
-    '<div class="small muted">นับ ' + esc(fmtQ(r.base)) + ' (' + esc(fmtTime(r.t0)) + ') − ใช้จริง ' + esc(fmtQ(r.used)) + ' + เติม ' + esc(fmtQ(r.refill)) + (r.adj ? ' · ปรับ ' + esc(fmtQ(r.adj)) : '') + (r.kd != null ? ' · Kingdee ช่องนี้ ' + esc(kdFmt(r.kd)) : '') + '</div>' +
+    '<div class="small muted">นับ ' + esc(fmtQ(r.base)) + ' (' + esc(fmtTime(r.t0)) + ') − ใช้จริง ' + esc(fmtQ(r.used)) + ' + เติม ' + esc(rfRefillTxt(r)) + (r.adj ? ' · ปรับ ' + esc(fmtQ(r.adj)) : '') + (r.kd != null ? ' · Kingdee ช่องนี้ ' + esc(kdFmt(r.kd)) : '') + '</div>' +
     (r.jobs.length ? '<details class="small"><summary>Job ที่ใช้ Part นี้ ' + r.jobs.length + ' งาน</summary>' + r.jobs.map(function (j) {
       return '<div>' + (j.started ? '▶️ เริ่มแล้ว' : '⏸ รอเริ่ม') + ' · ' + esc(j.no) + ' · ' + esc(j.model) + ' · ผลิต ' + j.done + '/' + j.plan + ' → ' + (j.started ? 'จอง ' : 'ต้องใช้ ') + esc(fmtQ(j.need)) + '</div>'; }).join('') + '</details>' : '') +
     (r.need ? '<div class="small rf-pkinfo">ขาด ' + esc(fmtQ(r.need)) + ' ' + esc(r.unit) + (r.pack ? ' → ปัดเต็มแพ็ค <b>' + esc(rfPackTxt(r)) + ' = ' + esc(fmtQ(r.fill)) + '</b> (Packing ' + (r.packSrc && r.packSrc.src === 'edit' ? 'ที่แก้ไว้' : 'จากนับสต๊อก') + ')' : ' · ยังไม่มี Packing จากการนับสต๊อก') + '</div>' : '') +
