@@ -39,7 +39,7 @@ const API_ACTIONS = { ping: ping, checkPin: checkPin, renameStockCounter: rename
   getPicks: getPicks, pickItem: pickItem, unpickItem: unpickItem, resetPicks: resetPicks,
   getPickStats: getPickStats, getPickDetail: getPickDetail, getPickJobs: getPickJobs, createPickJob: createPickJob, closePickJob: closePickJob,
   getStockSessions: getStockSessions, createStockSession: createStockSession, closeStockSession: closeStockSession, reopenStockSession: reopenStockSession,
-  deleteStockSession: deleteStockSession, getStockCounts: getStockCounts, getStockPhoto: getStockPhoto, getStockPhotoLinks: getStockPhotoLinks, checkDrive: checkDrive, addStockCount: addStockCount, deleteStockCount: deleteStockCount, getStockAdopts: getStockAdopts, setStockAdopt: setStockAdopt, getStockSync: getStockSync };
+  deleteStockSession: deleteStockSession, getStockCounts: getStockCounts, getStockPhoto: getStockPhoto, getStockPhotoLinks: getStockPhotoLinks, checkDrive: checkDrive, addStockCount: addStockCount, deleteStockCount: deleteStockCount, getStockAdopts: getStockAdopts, setStockAdopt: setStockAdopt, getStockSync: getStockSync, getLocStock: getLocStock, transferStockToMap: transferStockToMap };
 // คำสั่งอ่านอย่างเดียว — คำสั่งอื่นที่สำเร็จจะเพิ่มเลขเวอร์ชันข้อมูล (เครื่องอื่นรู้ว่าต้องโหลดใหม่ โดยไม่ต้องอ่านชีททุกครั้ง)
 const READ_ACTION_RE = /^(get|list|find|ping|check)/;
 
@@ -879,6 +879,104 @@ function deleteStockCount(by, sessionId, loc, round) {
   } finally {
     lock.releaseLock();
   }
+}
+
+// ======================= โอนยอดนับสต๊อกเข้าผัง =======================
+// หน้านับสต๊อกใช้นับอย่างเดียว · แอดมินกดโอนผลนับเข้าผังเมื่อพร้อม (ทุกช่องที่มีการนับในรอบ)
+// แต่ละช่อง: ใช้ครั้งที่แอดมินยึด ไม่งั้นครั้งล่าสุด →
+//   ยอดคงเหลือของช่อง (ชีต LocStock) = ยอดที่นับ · Part ที่นับเจอต่างจากผัง → เปลี่ยน Part ในผัง (ชีต Assignments + Log)
+//   Part นั้นเคยอยู่ช่องอื่นในผัง → ช่องเดิมว่าง (1 Part อยู่ได้ช่องเดียว) · นับว่าง (ไม่มี Part) → ยอด 0 คงช่องไว้ตามเดิม
+const LOC_STOCK_SHEET = 'LocStock';
+const LOC_STOCK_HEADERS = ['location', 'part_code', 'qty', 'unit', 'session_id', 'round', 'by', 'at', 'counted_by', 'counted_at'];
+function locStockSheet_() { return sheetWith_(LOC_STOCK_SHEET, LOC_STOCK_HEADERS); }
+function readLocStock_(sh) {
+  const n = sh.getLastRow() - 1;
+  if (n <= 0) return [];
+  return sh.getRange(2, 1, n, LOC_STOCK_HEADERS.length).getValues().map(function (r, i) {
+    return { row: i + 2, loc: String(r[0]).trim(), code: String(r[1]).trim(), qty: Number(r[2]) || 0, unit: String(r[3] || ''), sid: String(r[4] || ''),
+      round: Number(r[5]) || 0, by: String(r[6] || ''), at: ts_(r[7]), cby: String(r[8] || ''), cat: ts_(r[9]) };
+  }).filter(function (r) { return r.loc; });
+}
+/** ยอดคงเหลือต่อช่อง (จากการโอนผลนับ) → { loc: { code, qty, unit, sid, round, by, at, cby, cat } } */
+function getLocStock() {
+  const out = {};
+  readLocStock_(locStockSheet_()).forEach(function (r) { out[r.loc] = { code: r.code, qty: r.qty, unit: r.unit, sid: r.sid, round: r.round, by: r.by, at: r.at, cby: r.cby, cat: r.cat }; });
+  return out;
+}
+/** base = { loc: part_code } ตามไฟล์ Excel (ส่งจากหน้าเว็บ) · apply=false = ดูตัวอย่าง */
+function transferStockToMap(pin, by, sessionId, base, apply) {
+  requirePin_(pin);
+  by = cleanBy_(by); sessionId = cleanId_(sessionId, 40); apply = !!apply;
+  if (!sessionId) throw new Error('ยังไม่ได้เลือกรอบนับสต๊อก');
+  const B = {};
+  Object.keys(base || {}).slice(0, 5000).forEach(function (l) { if (LOC_RE.test(l)) B[l] = String(base[l] || '').trim().toUpperCase(); });
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const sess = readStkSess_(stkSessSheet_()).find(function (r) { return r.id === sessionId; });
+    if (!sess) throw new Error('ไม่พบรอบนับสต๊อก ' + sessionId);
+    requireStockSessionNotDeleted_(sess);
+    const counts = readStkCnt_(stkCntSheet_(), sessionId), adopt = stkAdoptMap_(sessionId);
+    const ash = assignSheet_(), arows = readAssign_(ash), A = {}, assignedAt = {};
+    arows.forEach(function (r) { A[r.loc] = r; if (r.code) assignedAt[r.code] = r.loc; });
+    const eff = function (l) {
+      if (A[l]) return A[l].code;
+      const c = B[l] || '';
+      return c && assignedAt[c] && assignedAt[c] !== l ? '' : c;
+    };
+    const whereNow = {};   // Part → ช่องที่อยู่ในผังตอนนี้
+    Object.keys(B).concat(Object.keys(A)).forEach(function (l) { const c = eff(l); if (c && !whereNow[c]) whereNow[c] = l; });
+    // ผลนับต่อช่อง: ครั้งที่ยึด หรือครั้งล่าสุด
+    const byLoc = {};
+    counts.forEach(function (r) { (byLoc[r.loc] = byLoc[r.loc] || []).push(r); });
+    const pick = {};
+    Object.keys(byLoc).forEach(function (l) {
+      const list = byLoc[l], ad = adopt[l], maxR = Math.max.apply(null, list.map(function (r) { return r.round; }));
+      const rd = ad && ad[0] ? ad[0] : maxR, rec = list.filter(function (r) { return r.round === rd; })[0];
+      if (rec) pick[l] = { round: rd, adopted: !!(ad && ad[0]), rec: rec };
+    });
+    // Part เดียวนับเจอหลายช่อง → ไม่เปลี่ยน Part ของช่องเหล่านั้น (ให้แก้ก่อน)
+    const codeLocs = {};
+    Object.keys(pick).forEach(function (l) { const c = String(pick[l].rec.code || '').toUpperCase(); if (c) (codeLocs[c] = codeLocs[c] || []).push(l); });
+    const ssh = locStockSheet_(), srows = readLocStock_(ssh), S0 = {};
+    srows.forEach(function (r) { S0[r.loc] = r; });
+    const at = now_(), note = 'โอนจากการนับสต๊อก ' + sessionId;
+    const report = [], assignChanges = {}, stockSet = {};
+    Object.keys(pick).sort().forEach(function (l) {
+      const p = pick[l], c = String(p.rec.code || '').toUpperCase(), cur = eff(l), old = S0[l];
+      const item = { loc: l, round: p.round, adopted: p.adopted, code: c, cur: cur, qty: p.rec.qty, oldQty: old ? old.qty : null, oldCode: old ? old.code : '', clear: '', conflict: '' };
+      if (c && codeLocs[c].length > 1) { item.conflict = 'Part ' + c + ' นับเจอหลายช่อง: ' + codeLocs[c].join(', '); report.push(item); return; }
+      const code = c || cur;
+      if (c && c !== cur) {
+        assignChanges[l] = { code: c, old: cur };
+        const from = whereNow[c];
+        if (from && from !== l && !pick[from]) { assignChanges[from] = { code: '', old: c, moved: l }; item.clear = from; stockSet[from] = { code: '', qty: 0, unit: '', round: '', cby: '', cat: '' }; }
+      }
+      item.change = !old || old.code !== code || old.qty !== p.rec.qty || old.sid !== sessionId || old.round !== p.round || !!assignChanges[l];
+      stockSet[l] = { code: code, qty: p.rec.qty, unit: String(p.rec.unit || ''), round: p.round, cby: p.rec.by, cat: p.rec.at };
+      report.push(item);
+    });
+    // Part ที่จะย้ายไปช่องที่นับ แต่ช่องเดิมถูกนับเจอ Part อื่น → ช่องเดิมได้ Part ใหม่จากผลนับอยู่แล้ว (ไม่ต้องล้าง)
+    if (apply) {
+      const logRows = [];
+      Object.keys(assignChanges).forEach(function (l) {
+        const ch = assignChanges[l], n2 = ch.moved ? note + ' · Part ย้ายไป ' + ch.moved : note;
+        const vals = [[l, ch.code, by, at, n2]];
+        if (A[l]) ash.getRange(A[l].row, 1, 1, ASSIGN_HEADERS.length).setValues(vals);
+        else { ash.appendRow(vals[0]); A[l] = { row: ash.getLastRow() }; }
+        logRows.push([at, by, ch.code ? 'assign' : 'clear', l, String(ch.old || ''), ch.code, n2]);
+      });
+      if (logRows.length) { const lg = logSheet_(); lg.getRange(lg.getLastRow() + 1, 1, logRows.length, LOG_HEADERS.length).setValues(logRows); }
+      const append = [];
+      Object.keys(stockSet).forEach(function (l) {
+        const v = stockSet[l], row = [l, v.code, v.qty, v.unit, v.round === '' ? '' : sessionId, v.round === '' ? '' : String(v.round), by, at, v.cby, v.cat];
+        if (S0[l]) ssh.getRange(S0[l].row, 1, 1, LOC_STOCK_HEADERS.length).setValues([row]); else append.push(row);
+      });
+      if (append.length) ssh.getRange(ssh.getLastRow() + 1, 1, append.length, LOC_STOCK_HEADERS.length).setValues(append);
+    }
+    return { applied: apply, locs: report, assignChanged: Object.keys(assignChanges).length, stockSet: Object.keys(stockSet).length,
+      assignments: apply ? publicRows_(readAssign_(ash)) : null, stock: apply ? getLocStock() : null };
+  } finally { lock.releaseLock(); }
 }
 
 /** รูปที่แนบกับการนับ (ช่อง + ครั้งที่) → [{ by, at, photo(data URL) }] */

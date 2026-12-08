@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261208-1052'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261208-1219'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -33,6 +33,11 @@ var ASSIGN = (function () {
   try { var d = JSON.parse(localStorage.getItem('h9pl_assign') || 'null'); if (d && d.rows) return d; } catch (e) { /* ไม่มี/เสีย */ }
   return { rows: {}, syncedAt: 0, local: false };
 })();
+// ยอดคงเหลือต่อช่อง จากการ "โอนยอดนับสต๊อกเข้าผัง" (ชีต LocStock) → { loc: { code, qty, unit, sid, round, by, at } }
+var LOCSTK = (function () { try { return JSON.parse(localStorage.getItem('h9pl_locstock') || 'null') || {}; } catch (e) { return {}; } })();
+function setLocStock(m) { LOCSTK = m || {}; store('h9pl_locstock', JSON.stringify(LOCSTK)); }
+// ยอดของช่องนี้ (เฉพาะเมื่อ Part ในผังยังตรงกับตอนโอน)
+function locStockOf(loc, code) { var x = LOCSTK[loc]; return x && (!code || !x.code || x.code === code) ? x : null; }
 // รวมข้อมูล: ช่องที่ถูกเปลี่ยน → ใช้ค่าที่เปลี่ยน · Part ที่ถูกย้ายไปช่องอื่น → ออกจากช่องเดิม · Part ที่ไม่มีช่อง → รอจัดพื้นที่
 // ถ้า Part เดียวถูกกำหนดไว้หลายช่อง ใช้รายการล่าสุด
 function applyAssignments() {
@@ -629,6 +634,7 @@ function showDetail(p) {
       '<div class="k">Specification</div><div class="v">' + esc(p.spec || '-') + (p.spec ? '<button class="copy" data-copy="' + esc(p.spec) + '">คัดลอก</button>' : '') + '</div>' +
       '<div class="k">ชื่อ</div><div class="v">' + esc(p.name) + '</div>' +
       (p.loc !== p.loc0 ? '<div class="k">ตาม Excel</div><div class="v chgtxt">' + esc(p.loc0 || 'รอจัดพื้นที่') + ' (เปลี่ยนในเมนูตั้งค่า)</div>' : '') +
+      (p.loc && locStockOf(p.loc, p.code) ? (function (x) { return '<div class="k">ยอดคงเหลือ</div><div class="v"><b>' + fmtQ(x.qty) + '</b> ' + esc(x.unit || '') + ' <span class="small muted">จากการนับ ' + esc(x.sid) + (x.round ? ' ครั้งที่ ' + x.round : '') + ' · โอนเมื่อ ' + esc(String(x.at || '').replace('T', ' ').slice(0, 16)) + '</span></div>'; })(locStockOf(p.loc, p.code)) : '') +
       '<div class="k">Line ผลิต</div><div class="v"><span class="tag ' + lnCls(p) + '">Line ' + esc(p.line) + '</span></div>' +
       '<div class="k">กลุ่ม Part</div><div class="v">' + esc(p.grp) + '</div>' +
       '<div class="k">Data Status</div><div class="v">' + esc(p.st) + '</div>' +
@@ -689,7 +695,7 @@ function renderMap() {
   for (var c = 1; c <= n; c++) {
     var loc = 'H9-L' + lv + '-' + ('0' + c).slice(-2), p = byLoc[loc];
     slots += p
-      ? '<button class="slot ' + lnCls(p) + (loc === S.mark ? ' on' : '') + '" data-i="' + p.i + '" id="s-' + loc + '"><div class="no">' + esc(p.short) + '</div><div class="c">' + esc(p.code) + '</div><div class="n">' + esc(p.name) + '</div></button>'
+      ? '<button class="slot ' + lnCls(p) + (loc === S.mark ? ' on' : '') + '" data-i="' + p.i + '" id="s-' + loc + '"><div class="no">' + esc(p.short) + '</div><div class="c">' + esc(p.code) + '</div><div class="n">' + esc(p.name) + '</div>' + (locStockOf(loc, p.code) ? '<div class="q">📦 ' + fmtQ(locStockOf(loc, p.code).qty) + ' ' + esc(locStockOf(loc, p.code).unit || '') + '</div>' : '') + '</button>'
       : '<div class="slot empty"><div class="no">' + esc(loc.replace(/^H9-/, '')) + '</div><div class="n">ว่าง</div></div>';
   }
   var waiting = PARTS.filter(function (p) { return !p.loc; }).length;
@@ -1226,12 +1232,13 @@ function syncAssignments(force) {
   if (syncing) return syncing;
   if (!force && Date.now() - (ASSIGN.syncedAt || 0) < 60000) return Promise.resolve(false);
   syncing = flushPending().catch(function () { /* ยังส่งไม่ได้ → ดึงข้อมูลต่อ */ }).then(function () {
-    return Promise.all([api('getAssignments'), api('getNewParts').catch(function () { return null; })]);
+    return Promise.all([api('getAssignments'), api('getNewParts').catch(function () { return null; }), api('getLocStock').catch(function () { return null; })]);
   }).then(function (res) {
-    var before = JSON.stringify(ASSIGN.rows) + JSON.stringify(NEWP);
+    var before = JSON.stringify(ASSIGN.rows) + JSON.stringify(NEWP) + JSON.stringify(LOCSTK);
     if (res[1]) setNewParts(res[1], true);
+    if (res[2]) setLocStock(res[2]);
     setAssignRows(res[0]);
-    var changed = before !== JSON.stringify(ASSIGN.rows) + JSON.stringify(NEWP);
+    var changed = before !== JSON.stringify(ASSIGN.rows) + JSON.stringify(NEWP) + JSON.stringify(LOCSTK);
     if ((changed || force) && $('modal').classList.contains('hidden')) render();
     return changed;
   }).then(function (c) { syncing = null; syncErr = ''; return c; }, function (e) {
@@ -3418,6 +3425,58 @@ setInterval(function () {
   syncStockCounts().catch(function () {});
 }, 2500);
 
+// 📥 โอนยอดนับสต๊อกเข้าผัง (แอดมิน) · ทุกช่องที่มีการนับในรอบ · ใช้ครั้งที่ยึด ไม่งั้นครั้งล่าสุด
+// ยอดคงเหลือของช่อง = ยอดที่นับ · Part ที่นับเจอต่างจากผัง → เปลี่ยน Part ในผัง (Part เคยอยู่ช่องอื่น → ช่องเดิมว่าง) · ดูตัวอย่างก่อนยืนยัน
+function openStockTransfer(sess) {
+  if (!apiUrl()) { toast('ยังไม่ได้เชื่อมเซิร์ฟเวอร์'); return; }
+  if (!userName()) { toast('กรุณาใส่ชื่อก่อน'); return; }
+  if (STKQ.length) toast('⚠ มีผลนับในเครื่องที่ยังไม่ได้ส่ง ' + STKQ.length + ' รายการ — ซิงค์ก่อนโอนจะครบกว่า', 4000);
+  var base = {}; PARTS.forEach(function (p) { if (p.loc0 && !p.isNew) base[p.loc0] = p.code; });
+  openModal('<h3>📥 โอนยอดนับเข้าผัง</h3>' +
+    '<p class="small"><b>' + esc(sess.title || sess.id) + '</b> · ทุกช่องที่มีการนับ · ใช้ยอด<b>ครั้งที่แอดมินยึด</b> ถ้าไม่มีใช้<b>ครั้งล่าสุด</b><br>' +
+    'ยอดคงเหลือของช่องในผัง = ยอดที่นับ · ถ้านับเจอ Part ต่างจากผัง จะ<b>เปลี่ยน Part ในผัง</b>ให้ (ถ้า Part นั้นเคยอยู่ช่องอื่น ช่องเดิมจะว่าง) · บันทึกใน Log ตรวจย้อนหลังได้</p>' +
+    '<div id="xfPrev" class="small muted">กำลังตรวจ…</div>' +
+    (adminPin() ? '' : '<label class="small muted">🔒 รหัสแอดมิน (รหัสตั้งค่า)</label><input id="xfPin" class="ed-note" type="password" inputmode="numeric" autocomplete="off" placeholder="รหัสตั้งค่า">') +
+    '<div class="actions"><button type="button" class="btn primary" id="xfOk">ดูตัวอย่าง</button><button type="button" class="btn" id="mCancel">ยกเลิก</button></div>');
+  $('mCancel').onclick = closeModal;
+  var stage = 0;
+  function pin() { return adminPin() || ($('xfPin') ? $('xfPin').value.trim() : ''); }
+  function run() {
+    var p = pin(); if (!p) { $('xfPrev').textContent = 'ใส่รหัสแอดมินแล้วกดดูตัวอย่าง'; if ($('xfPin')) $('xfPin').focus(); return; }
+    var b = $('xfOk'), apply = stage === 1; b.disabled = true; b.textContent = apply ? 'กำลังโอน…' : 'กำลังตรวจ…';
+    api('transferStockToMap', p, userName(), sess.id, base, apply).then(function (res) {
+      b.disabled = false;
+      if (!adminPin() && $('xfPin')) setAdminPin(p);
+      var list = res.locs || [], ch = list.filter(function (x) { return x.change; }), bad = list.filter(function (x) { return x.conflict; });
+      if (apply) {
+        if (res.assignments) setAssignRows(res.assignments);
+        if (res.stock) setLocStock(res.stock);
+        closeModal(); render();
+        toast('โอนเข้าผังแล้ว ' + (res.stockSet || 0) + ' ช่อง · เปลี่ยน Part ' + (res.assignChanged || 0) + ' ช่อง', 4500); return;
+      }
+      if (!list.length) { $('xfPrev').innerHTML = '⚠ รอบนี้ยังไม่มีผลนับ'; b.textContent = 'ดูตัวอย่าง'; return; }
+      $('xfPrev').innerHTML = '<b>' + list.length + ' ช่อง</b> · ต้องอัปเดต <b>' + ch.length + '</b> · ตรงกับผังแล้ว ' + (list.length - ch.length - bad.length) +
+        (bad.length ? ' · <span class="xf-bad">⛔ ข้าม ' + bad.length + ' ช่อง (Part ซ้ำหลายช่อง)</span>' : '') +
+        '<div class="xf-list"><table class="kd-t"><thead><tr><th>ช่อง</th><th>ครั้ง</th><th>Part</th><th>ยอด</th></tr></thead><tbody>' +
+        list.map(function (x) {
+          var partTxt = x.conflict ? '<span class="xf-bad">⛔ ' + esc(x.conflict) + '</span>'
+            : x.code && x.code !== x.cur ? esc(x.cur || 'ว่าง') + ' → <b>' + esc(x.code) + '</b>' + (x.clear ? '<br><span class="muted">' + esc(shortLoc(x.clear)) + ' → ว่าง</span>' : '')
+            : esc(x.code || x.cur || 'ว่าง');
+          return '<tr' + (x.change ? '' : ' class="bad"') + '><td>' + esc(shortLoc(x.loc)) + '</td><td>' + (x.adopted ? '📌' : '') + x.round + '</td><td>' + partTxt + '</td>' +
+            '<td>' + (x.oldQty != null && x.oldQty !== x.qty ? '<span class="muted">' + fmtQ(x.oldQty) + ' →</span> ' : '') + '<b>' + fmtQ(x.qty) + '</b></td></tr>';
+        }).join('') + '</tbody></table></div>';
+      if (!ch.length) { b.textContent = 'ดูตัวอย่าง'; return; }
+      stage = 1; b.textContent = '✔ ยืนยันโอน ' + ch.length + ' ช่อง';
+    }, function (e) {
+      b.disabled = false; b.textContent = stage ? '✔ ยืนยันโอน' : 'ดูตัวอย่าง'; beep(false);
+      if (/รหัส/.test(e.message || '')) { setAdminPin(''); $('xfPrev').innerHTML = '<span class="xf-bad">' + esc(e.message) + '</span>'; }
+      else toast(e.message || String(e), 4000);
+    });
+  }
+  $('xfOk').onclick = run;
+  if (adminPin()) run();
+}
+
 // 📷 รูปประกอบการนับ (ต่อช่อง สูงสุด 3 รูป) — ย่อในเครื่องเป็น JPEG ไม่เกิน ~33 KB/รูป ก่อนส่งขึ้นชีท
 function stkPhotosOf(loc) { return STKS.photos && STKS.photos.loc === loc ? STKS.photos.list : []; }
 // ค่าที่กรอกในฟอร์มนับ (ยังไม่บันทึก) — เก็บไว้ให้รอดการวาดหน้าใหม่ (sync ทุก 10 วิ / ถ่ายรูป / อัปเดตแอป)
@@ -3971,6 +4030,7 @@ function renderStock() {
     (sess ? '<button class="btn sm" id="stkToggleS">' + (sess.status === 'closed' ? '🔓 เปิดรอบ' : '🔒 ปิดรอบ') + '</button>' : '') +
     (sess ? '<button class="btn sm primary stk-xlsx" aria-label="Export Excel">⬇️ Export Excel</button>' : '') +
     (sess ? '<button type="button" class="btn sm" id="stkTv">📺 โหมดทีวี</button>' : '') +
+    (sess ? '<button type="button" class="btn sm" id="stkXfer">📥 โอนยอดเข้าผัง</button>' : '') +
     (sess ? '<button type="button" class="btn sm danger" id="stkDeleteS">ลบรอบ</button>' : '') +
   '</div>';
 
@@ -4104,6 +4164,7 @@ function renderStock() {
   bindStockHeader();
   $('stkNewS').onclick = openNewStockSession;
   $('stkDeleteS').onclick = function () { openDeleteStockSession(sess); };
+  if ($('stkXfer')) $('stkXfer').onclick = function () { openStockTransfer(sess); };
   if ($('stkTv')) $('stkTv').onclick = openTv;
 
   if ($('stkToggleS')) $('stkToggleS').onclick = function () {

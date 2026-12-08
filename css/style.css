@@ -630,3 +630,7 @@ body.tv-on { overflow: hidden; }
 .rc.has-note::after { border-width: 0 8px 8px 0; }
 
 .tv-rk .rc.has-note::after { border-width: 0 14px 14px 0; }
+/* ยอดคงเหลือ (โอนจากการนับสต๊อก) ในช่องผัง + หน้าต่างโอนยอด */
+.slot .q { font-size: 12px; font-weight: 700; color: var(--green, #15803d); margin-top: 2px; }
+.xf-list { max-height: 45vh; overflow-y: auto; margin: 6px 0; }
+.xf-bad { color: var(--red, #b91c1c); }
