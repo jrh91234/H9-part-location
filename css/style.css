@@ -643,3 +643,13 @@ body.tv-on { overflow: hidden; }
 .pkq-in input { width: 110px; font-size: 22px; font-weight: 800; text-align: center; padding: 6px; border: 2px solid var(--blue); border-radius: 10px; }
 .pk-need.edited { color: #c26b00; text-decoration: none !important; }
 .pk-need.edited s { display: block; font-size: 11px; font-weight: 400; color: var(--muted); text-align: right; }
+
+/* ➕ Part ที่เพิ่มเข้ามาทีหลัง (หน้าเบิก) */
+.pk-row.extra .pk-chk { background: #c26b00; border-color: #c26b00; color: #fff; }
+.pk-row.extra .pk-body { background: #fff4e5; border-color: #f0b35c; }
+.pk-row.extra .pk-stamp { color: #c26b00; }
+.pk-row.extra .pk-top, .pk-row.extra .pk-mid > div { opacity: 1; }
+.pk-row.extra .pk-need { text-decoration: none; }
+.pk-xnote { display: inline-block; margin-top: 3px; padding: 1px 8px; border-radius: 999px; background: #ffe2b8; color: #8a4b00; font-size: 12px; font-weight: 700; }
+.pk-xhd span { color: #c26b00; font-weight: 700; }
+.pkx-sel { display: flex; gap: 10px; align-items: center; margin: 8px 0; padding: 8px; border: 1px solid var(--line); border-radius: 10px; }

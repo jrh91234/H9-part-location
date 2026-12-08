@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261208-1236'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261208-1257'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -394,7 +394,7 @@ function openDashOrder(o) {
     var prev = null, h = '<div class="set-card"><h4>✅ เบิกแล้ว ' + items.length + ' รายการ (เรียงตามเวลา)</h4>' + items.map(function (it, i) {
       var a = byKey[it.key], p0 = a && ((a.locs && a.locs[0]) || a.parts[0]), t = srvTime(it.at), gap = prev ? Math.round((t - prev) / 1000) : 0; prev = t;
       return '<div class="dd-it"><span class="dd-n">' + (i + 1) + '</span><div class="dd-m"><div><b>' + esc(p0 && p0.loc ? p0.loc.replace(/^H9-/, '') : 'รอจัดพื้นที่') + '</b> · ' + esc(it.code || (p0 && p0.code) || it.key) + (p0 ? ' <span class="small muted">' + esc(p0.name) + '</span>' : '') + '</div>' +
-        '<div class="small muted">× ' + esc(it.qty) + ' ' + esc(it.unit) + ' · 👤 ' + esc(it.by) + '</div></div>' +
+        '<div class="small muted">× ' + esc(it.qty) + ' ' + esc(it.unit) + ' · 👤 ' + esc(it.by) + '</div>' + (it.remark ? '<div class="pk-xnote">📝 ' + esc(it.remark) + '</div>' : '') + '</div>' +
         '<div class="dd-t"><b>' + esc(String(it.at).slice(11, 16)) + '</b>' + (i ? '<small>+' + fmtDur(gap) + '</small>' : '<small>เริ่ม</small>') + '</div></div>';
     }).join('') + '</div>';
     if (plan) {
@@ -2731,6 +2731,125 @@ function setPickQty(k, qty) {
 }
 // ยอดที่เบิกจริง (ถ้ามีการแก้) — ว่าง = ใช้ยอดตามแผน
 function pickedQty(a) { var d = doneInfo(a.key); return d && d.qty != null && d.qty !== '' ? String(d.qty) : ''; }
+// ======== ➕ Part ที่เพิ่มเข้ามาทีหลัง (นอกรายการ BOM) ========
+// เก็บในชีท Picks เหมือนรายการปกติ แต่ key ขึ้นต้น X: และคอลัมน์ remark = "เพิ่มเข้ามาทีหลัง: เหตุผล"
+var PK_X_MARK = 'เพิ่มเข้ามาทีหลัง';
+function isExtraKey(k) { return /^X:/.test(k); }
+function pickExtras() {
+  return Object.keys(PK.done).filter(isExtraKey).map(function (k) { var d = doneInfo(k); return { key: k, d: d }; })
+    .sort(function (a, b) { return a.d.at - b.d.at; });
+}
+function extraReason(d) { return String(d && d.remark || '').replace(new RegExp('^' + PK_X_MARK + ':?\\s*'), ''); }
+function addPickExtra(code, unit, qty, reason) {
+  var id = curPickId(); if (!id) return;
+  var k = 'X:' + code + ':' + Date.now().toString(36), remark = PK_X_MARK + (reason ? ': ' + reason : '');
+  PK.done[k] = { at: Date.now(), by: userName(), mine: 1, qty: String(qty), code: code, unit: unit, remark: remark };
+  pkQueue({ t: 'pick', id: id, key: k, item: { key: k, code: code, qty: String(qty), unit: unit, model: PK.model, job: PK.job ? PK.job.no : '',
+    crew: curCrew(), total: '', orderQty: Math.max(1, +PK.qty || 1), remark: remark } });
+  savePick();
+}
+function extraPart(code) { var l = byCode[code]; return l && l[0] || null; }
+function extraName(code) { var p = extraPart(code), n = KD_NAMES && KD_NAMES[code]; return p ? p.name : n ? n[0] : ''; }
+function extraUnit(code) { var p = extraPart(code), u = p ? partUnit(p) : KD_NAMES && KD_NAMES[code] ? normUnit(KD_NAMES[code][2]) : ''; return u || 'PC'; }
+function extraRowHtml(e) {
+  var d = e.d, code = d.code || e.key.split(':')[1] || '', p = extraPart(code), reason = extraReason(d);
+  return '<div class="pk-row done extra">' +
+    '<button class="pk-chk" data-pkx="' + esc(e.key) + '" aria-label="รายละเอียด"><b>➕</b><small>เพิ่มทีหลัง</small></button>' +
+    '<div class="pk-body" data-pkx="' + esc(e.key) + '">' +
+      '<div class="pk-stamp">➕ ' + PK_X_MARK + ' ' + esc(fmtTime(d.at)) + (d.by ? ' · ' + esc(d.by) : '') + '</div>' +
+      '<div class="pk-top">' + (p && p.loc ? '<span class="pk-loc ' + lnCls(p) + '">' + esc(p.short || p.loc.replace(/^H9-/, '')) + '</span>' : '<span class="pk-loc none">นอกรายการ</span>') +
+        '<span class="pk-need">× ' + esc(d.qty || '') + ' <small>' + esc(d.unit || '') + '</small></span></div>' +
+      '<div class="pk-mid">' + (p ? imgTag(partImgId(p), 160, 'pk-img') : '') + '<div><b>' + esc(code) + '</b> · ' + esc(extraName(code)) +
+        '<div class="pk-xnote">📝 ' + PK_X_MARK + (reason ? ' — ' + esc(reason) : '') + '</div></div></div>' +
+    '</div></div>';
+}
+// หน้าต่างเพิ่ม Part นอกรายการ: พิมพ์ / สแกนรหัส → จำนวน → เหตุผล
+function openAddExtra(pre) {
+  var sel = pre || null, y = window.scrollY;
+  function selHtml() {
+    if (!sel) return '<div class="small muted">ยังไม่ได้เลือก Part — พิมพ์รหัส / ชื่อ หรือกด 📷 สแกน</div>';
+    var p = extraPart(sel), inPlan = PK.model && WHB && WHB.models[PK.model] && pickPlan(PK.model, Math.max(1, +PK.qty || 1)).pick.concat(pickPlan(PK.model, Math.max(1, +PK.qty || 1)).wait)
+      .some(function (a) { return a.parts.some(function (x) { return x.code === sel; }); });
+    return '<div class="pkx-sel">' + (p ? imgTag(partImgId(p), 120, 'pk-img') : '') + '<div><b>' + esc(sel) + '</b> · ' + esc(extraName(sel)) +
+      '<div class="small muted">' + (p && p.loc ? '📍 ' + esc(p.loc.replace(/^H9-/, '')) : 'ไม่มีช่องใน H9') + ' · หน่วย ' + esc(extraUnit(sel)) + '</div>' +
+      (inPlan ? '<div class="small" style="color:#c26b00">⚠️ Part นี้มีอยู่ในรายการเบิกแล้ว — จะเพิ่มเป็นรายการแยก</div>' : '') + '</div></div>';
+  }
+  openModal('<h3>➕ เพิ่ม Part นอกรายการ</h3>' +
+    '<div class="small muted">Part ที่เพิ่มจะมีหมายเหตุ "<b>' + PK_X_MARK + '</b>" ทุกเครื่องเห็น และบันทึกลงชีท Picks</div>' +
+    '<div style="margin-top:8px"><input id="pkxQ" class="ed-note" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="รหัส / ชื่อ Part"></div>' +
+    '<div class="np-sug" id="pkxSug"></div>' +
+    '<div class="actions"><button class="btn" id="pkxCam">📷 สแกน Part</button></div>' +
+    '<div id="pkxSel">' + selHtml() + '</div>' +
+    '<div class="pkq"><label for="pkxQty">จำนวนที่เบิก</label><div class="pkq-in"><button type="button" class="btn" id="pkxMinus">−</button>' +
+      '<input id="pkxQty" type="number" inputmode="decimal" min="0" step="any" value="1"><button type="button" class="btn" id="pkxPlus">+</button></div></div>' +
+    '<label class="small muted" for="pkxWhy">เหตุผล / หมายเหตุเพิ่มเติม</label><input id="pkxWhy" class="ed-note" type="text" maxlength="150" placeholder="เช่น ของเสียต้องเบิกเพิ่ม, BOM ขาด">' +
+    '<div id="pkxMsg"></div>' +
+    '<div class="actions"><button class="btn" id="pkxNo">ยกเลิก</button><button class="btn ck-yes" id="pkxOk">➕ เพิ่มเข้าใบเบิก</button></div>');
+  function choose(code) { sel = String(code || '').toUpperCase().trim(); $('pkxSel').innerHTML = selHtml(); $('pkxSug').innerHTML = ''; $('pkxQ').value = ''; $('pkxMsg').innerHTML = ''; }
+  var q = $('pkxQ');
+  q.oninput = function () {
+    var box = $('pkxSug');
+    box.innerHTML = suggestCheckParts(q.value).map(function (r) {
+      return '<button type="button" class="sug" data-pkxc="' + esc(r.code) + '"><b>' + esc(r.code) + '</b> · ' + esc(r.name || '') + (r.p && r.p.loc ? ' <span class="small muted">' + esc(r.p.loc.replace(/^H9-/, '')) + '</span>' : '') + '</button>';
+    }).join('');
+    Array.prototype.forEach.call(box.querySelectorAll('[data-pkxc]'), function (b) { b.onclick = function () { choose(b.getAttribute('data-pkxc')); }; });
+  };
+  q.onkeydown = function (e) {
+    if (e.key !== 'Enter') return; e.preventDefault();
+    var v = q.value.trim(); if (!v) return;
+    var r = resolveScan(v), s = suggestCheckParts(v);
+    choose(r ? r.parts[0].code : s.length ? s[0].code : v);
+  };
+  $('pkxCam').onclick = function () {
+    var kept = { qty: $('pkxQty').value, why: $('pkxWhy').value };
+    openCameraScanner(function (text) {
+      var r = resolveScan(text), wq = parseWarehouseQr(text);
+      openAddExtra(r ? r.parts[0].code : wq ? wq.code : String(text).trim());
+      $('pkxQty').value = wq && wq.qty ? wq.qty : kept.qty; $('pkxWhy').value = kept.why;
+      if (!r) $('pkxMsg').innerHTML = '<div class="small" style="color:#c26b00">⚠️ ไม่พบรหัสนี้ในข้อมูล H9 — ตรวจรหัสให้ถูกก่อนเพิ่ม</div>';
+    }, { title: 'สแกน Part ที่จะเพิ่ม' });
+  };
+  function step(d) { var n = Number($('pkxQty').value) || 0; $('pkxQty').value = fmtQ(Math.max(0, n + d)); }
+  $('pkxMinus').onclick = function () { step(-1); };
+  $('pkxPlus').onclick = function () { step(1); };
+  $('pkxNo').onclick = closeModal;
+  $('pkxOk').onclick = function () {
+    var v = String($('pkxQty').value).trim(), n = Number(v), err = '';
+    if (!sel) err = 'เลือก Part ก่อน';
+    else if (v === '' || isNaN(n) || n <= 0) err = 'ใส่จำนวนมากกว่า 0';
+    if (err) { $('pkxMsg').innerHTML = '<div class="ck-res err"><div class="h">❌ ' + err + '</div></div>'; return; }
+    addPickExtra(sel, extraUnit(sel), fmtQ(n), $('pkxWhy').value.trim());
+    closeModal(); renderPick(); window.scrollTo(0, y); beep(true); toast('➕ เพิ่ม ' + sel + ' × ' + fmtQ(n) + ' (' + PK_X_MARK + ')');
+  };
+  if (!pre) setTimeout(function () { if ($('pkxQ')) $('pkxQ').focus(); }, 50);
+}
+// รายละเอียด Part ที่เพิ่มทีหลัง: แก้จำนวน / ลบออก
+function openExtraDetail(k) {
+  var d = doneInfo(k); if (!d) return;
+  var code = d.code || k.split(':')[1] || '', y = window.scrollY;
+  openModal('<h3>➕ ' + esc(code) + ' — ' + PK_X_MARK + '</h3>' +
+    '<div>' + esc(extraName(code)) + '</div><div class="pk-xnote">📝 ' + esc(d.remark || PK_X_MARK) + '</div>' +
+    '<div class="small muted">เพิ่มเมื่อ ' + esc(fmtTime(d.at)) + (d.by ? ' · ' + esc(d.by) : '') + '</div>' +
+    '<div class="pkq"><label for="pkxeQty">จำนวนที่เบิก</label><div class="pkq-in"><button type="button" class="btn" id="pkxeMinus">−</button>' +
+      '<input id="pkxeQty" type="number" inputmode="decimal" min="0" step="any" value="' + esc(d.qty || '') + '"><button type="button" class="btn" id="pkxePlus">+</button><span class="small muted">' + esc(d.unit || '') + '</span></div></div>' +
+    '<div id="pkxeMsg"></div>' +
+    '<div class="actions"><button class="btn primary" id="pkxeSave">💾 บันทึกยอดใหม่</button></div>' +
+    '<div class="actions"><button class="btn" id="pkxeNo">ปิด</button><button class="btn danger" id="pkxeDel">🗑 ลบออกจากใบเบิก</button></div>');
+  function step(dd) { var n = Number($('pkxeQty').value) || 0; $('pkxeQty').value = fmtQ(Math.max(0, n + dd)); }
+  $('pkxeMinus').onclick = function () { step(-1); };
+  $('pkxePlus').onclick = function () { step(1); };
+  $('pkxeNo').onclick = closeModal;
+  $('pkxeDel').onclick = function () {
+    if (!confirm('ลบ ' + code + ' ที่เพิ่มทีหลังออกจากใบเบิกนี้?')) return;
+    toggleDone(k); closeModal(); renderPick(); window.scrollTo(0, y); toast('ลบ ' + code + ' ออกแล้ว');
+  };
+  $('pkxeSave').onclick = function () {
+    var v = String($('pkxeQty').value).trim(), n = Number(v);
+    if (v === '' || isNaN(n) || n <= 0) { $('pkxeMsg').innerHTML = '<div class="ck-res err"><div class="h">❌ ใส่จำนวนมากกว่า 0</div></div>'; return; }
+    if (fmtQ(n) !== String(d.qty)) setPickQty(k, fmtQ(n));
+    closeModal(); renderPick(); window.scrollTo(0, y);
+  };
+}
 // ======== 🧾 ใบเบิกร่วมกันทุกเครื่อง (Google Sheet ชีท Picks) ========
 // 1 ใบเบิก = Job order (JOB:เลข Job) หรือ รุ่น|จำนวน|วันที่ (M:…) · เครื่องอื่นถามทุก 10 วินาทีระหว่างเปิดหน้าเบิก
 // ไม่มีเน็ต → เก็บคิวไว้ส่งทีหลัง · ถ้ามีคนเบิกรายการนั้นไปก่อนแล้ว เซิร์ฟเวอร์ไม่บันทึกซ้ำ และแจ้งว่าใครเบิก
@@ -2748,10 +2867,10 @@ function srvTime(t) { var d = Date.parse(String(t).replace(' ', 'T') + '+07:00')
 function applyPickRows(id, rows) {
   if (id !== curPickId()) return false;
   var m = {};
-  (rows || []).forEach(function (r) { m[r.key] = { at: srvTime(r.at), by: r.by, qty: r.qty }; });
+  (rows || []).forEach(function (r) { m[r.key] = { at: srvTime(r.at), by: r.by, qty: r.qty, code: r.code, unit: r.unit, remark: r.remark }; });
   PKQ.forEach(function (op) {
     if (op.id !== id) return;
-    if (op.t === 'pick' && !m[op.key]) m[op.key] = { at: Date.now(), by: op.by, mine: 1, qty: op.item && op.item.qty };
+    if (op.t === 'pick' && !m[op.key]) m[op.key] = { at: Date.now(), by: op.by, mine: 1, qty: op.item && op.item.qty, code: op.item && op.item.code, unit: op.item && op.item.unit, remark: op.item && op.item.remark };
     else if (op.t === 'qty') { if (m[op.key]) m[op.key].qty = op.qty; }
     else if (op.t === 'unpick') delete m[op.key];
     else if (op.t === 'reset') m = {};
@@ -3082,6 +3201,7 @@ function renderPick() {
         (plan.wait.length ? '<span>⏳ รอจัดพื้นที่ ' + plan.wait.length + '</span>' : '') + '</div>' +
       rackPickHtml(plan) +
       '<div class="actions"><button class="btn primary" id="pkScan">📷 สแกนยืนยันที่หยิบ</button></div>' +
+      '<div class="actions"><button class="btn" id="pkAddX">➕ เพิ่ม Part นอกรายการ</button></div>' +
       '<div class="actions"><button class="btn" id="pkCsv">⬇️ CSV</button><button class="btn" id="pkReset">↺ เริ่มนับใหม่</button></div></div>' +
       '<div class="filters pk-f">' + [['all', 'ทั้งหมด ' + n], ['todo', '☐ ยังไม่เบิก ' + (n - dn)], ['done', '✅ เบิกแล้ว ' + dn]].map(function (c) {
         return '<button class="fchip' + ((PK.f || 'all') === c[0] ? ' active' : '') + '" data-pkf="' + c[0] + '">' + c[1] + '</button>'; }).join('') + '</div>' +
@@ -3090,6 +3210,7 @@ function renderPick() {
       (plan.pick.length ? '<div class="count pk-routehd"><span>📍 หยิบจากชั้นวาง H9 — เรียงตามล็อก เดินทางเดียว</span>' +
         '<button class="btn sm" id="pkDir">⇄ เริ่มจากช่อง ' + (PK.dir === -1 ? '40' : '01') + '</button></div>' + pickGroupsHtml(plan.pick) : '') +
       (plan.wait.length ? '<div class="count"><span>⏳ มีใน H9 แต่ยังรอจัดพื้นที่</span></div>' + plan.wait.map(function (a, i) { return pickRowHtml(a, plan.pick.length + i); }).join('') : '') +
+      (pickExtras().length && PK.f !== 'todo' ? '<div class="count pk-xhd"><span>➕ ' + PK_X_MARK + ' (นอกรายการ BOM) ' + pickExtras().length + ' รายการ</span></div>' + pickExtras().map(extraRowHtml).join('') : '') +
       (plan.other.length ? '<details class="pk-other" data-k="pkother"' + detOpen('pkother', false) + '><summary>📦 ไม่มีในชั้นวาง H9 ' + plan.other.length + ' รายการ (หยิบที่อื่น)</summary>' +
         plan.other.map(function (a) { return '<div class="pk-o"><b>' + esc(a.comp) + '</b> · ' + esc(a.desc) + '<span>× ' + esc(fmtQ(a.need)) + ' ' + esc(a.unit) + '</span></div>'; }).join('') + '</details>' : '');
   }
@@ -3126,6 +3247,10 @@ function renderPick() {
   };
   if (!M) return;
   var plan2 = pickPlan(M, Math.max(1, +PK.qty || 1));
+  $('pkAddX').onclick = function () { openAddExtra(); };
+  Array.prototype.forEach.call(document.querySelectorAll('[data-pkx]'), function (b) {
+    b.onclick = function () { openExtraDetail(b.getAttribute('data-pkx')); };
+  });
   Array.prototype.forEach.call(document.querySelectorAll('[data-pkdone]'), function (b) {
     b.onclick = function (e) {
       if (e.target.closest('[data-pki]')) return;                   // ปุ่ม 🔍 = ดูรายละเอียด ไม่ติ๊ก
@@ -3142,12 +3267,13 @@ function renderPick() {
   });
   $('pkReset').onclick = function () { if (confirm('ล้างที่ติ๊กเบิกไว้ทั้งหมดของใบเบิกนี้?' + (apiUrl() ? '\n(ทุกเครื่องจะเห็นว่าล้างแล้ว)' : ''))) { PK.done = {}; pkQueue({ t: 'reset', id: curPickId() }); savePick(); renderPick(); } };
   $('pkCsv').onclick = function () {
-    var rows = [['ลำดับ', 'ช่อง', 'รหัส', 'ชื่อ', 'Component (BOM)', 'ต่อ 1 ตัว', 'ต้องหยิบ', 'หน่วย', 'หยิบแล้ว', 'ยอดที่เบิกจริง']], n = 0;
+    var rows = [['ลำดับ', 'ช่อง', 'รหัส', 'ชื่อ', 'Component (BOM)', 'ต่อ 1 ตัว', 'ต้องหยิบ', 'หน่วย', 'หยิบแล้ว', 'ยอดที่เบิกจริง', 'หมายเหตุ']], n = 0;
     plan2.pick.concat(plan2.wait).forEach(function (a) {
       var p = (a.locs && a.locs[0]) || a.parts[0];
-      rows.push([++n, (a.locs || []).map(function (x) { return x.loc; }).join(' / ') || 'รอจัดพื้นที่', p.code, p.name, a.comp, fmtQ(a.per), fmtQ(a.need), a.unit, doneInfo(a.key) ? 'Y ' + fmtTime(doneInfo(a.key).at) + ' ' + doneInfo(a.key).by : '', doneInfo(a.key) ? (pickedQty(a) || fmtQ(a.need)) : '']);
+      rows.push([++n, (a.locs || []).map(function (x) { return x.loc; }).join(' / ') || 'รอจัดพื้นที่', p.code, p.name, a.comp, fmtQ(a.per), fmtQ(a.need), a.unit, doneInfo(a.key) ? 'Y ' + fmtTime(doneInfo(a.key).at) + ' ' + doneInfo(a.key).by : '', doneInfo(a.key) ? (pickedQty(a) || fmtQ(a.need)) : '', '']);
     });
-    plan2.other.forEach(function (a) { rows.push(['', 'ไม่มีใน H9', '', a.desc, a.comp, fmtQ(a.per), fmtQ(a.need), a.unit, '', '']); });
+    plan2.other.forEach(function (a) { rows.push(['', 'ไม่มีใน H9', '', a.desc, a.comp, fmtQ(a.per), fmtQ(a.need), a.unit, '', '', '']); });
+    pickExtras().forEach(function (e) { var c = e.d.code || ''; var p = extraPart(c); rows.push([++n, p && p.loc ? p.loc : '', c, extraName(c), '', '', '', e.d.unit || '', 'Y ' + fmtTime(e.d.at) + ' ' + (e.d.by || ''), e.d.qty || '', e.d.remark || PK_X_MARK]); });
     downloadCsv('pick_' + M + '_x' + PK.qty + '.csv', rows);
   };
   $('pkScan').onclick = function () {
