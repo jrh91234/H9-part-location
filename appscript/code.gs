@@ -27,6 +27,10 @@ const STK_CNT_OLD_HEADERS = ['session_id', 'loc', 'round', 'part_code', 'qty', '
 // ถ้า Drive ใช้ไม่ได้ (ยังไม่อนุญาต) และรูปเล็กพอ → เก็บเป็น data URL ในชีทแทน (กันรูปหาย)
 const STK_PHOTO_SHEET = 'StockPhotos';
 const STK_PHOTO_HEADERS = ['session_id', 'loc', 'round', 'by', 'at', 'photo'];
+const STK_MOVE_SHEET = 'StockMoves'; // การเคลื่อนไหวสต๊อกชั้นวาง H9 (Warehouse เติม / ปรับยอด) — หน้า 🚚 เติมพาร์ท
+const STK_MOVE_HEADERS = ['at', 'type', 'part_code', 'qty', 'location', 'by', 'note'];
+const MINMAX_SHEET = 'StockMinMax'; // จุดสั่งเติม Min / Max ต่อ Part
+const MINMAX_HEADERS = ['part_code', 'min', 'max', 'updated_by', 'updated_at'];
 const TZ = 'Asia/Bangkok';
 const DEFAULT_PIN = '1234'; // เปลี่ยนได้ที่ Project Settings → Script Properties → ADMIN_PIN
 const LOC_RE = /^H9-L\d+-\d{2}$/;
@@ -39,7 +43,8 @@ const API_ACTIONS = { ping: ping, checkPin: checkPin, renameStockCounter: rename
   getPicks: getPicks, pickItem: pickItem, unpickItem: unpickItem, setPickQty: setPickQty, resetPicks: resetPicks,
   getPickStats: getPickStats, getPickDetail: getPickDetail, getPickJobs: getPickJobs, createPickJob: createPickJob, closePickJob: closePickJob,
   getStockSessions: getStockSessions, createStockSession: createStockSession, closeStockSession: closeStockSession, reopenStockSession: reopenStockSession,
-  deleteStockSession: deleteStockSession, getStockCounts: getStockCounts, getStockPhoto: getStockPhoto, getStockPhotoLinks: getStockPhotoLinks, checkDrive: checkDrive, addStockCount: addStockCount, deleteStockCount: deleteStockCount, getStockAdopts: getStockAdopts, setStockAdopt: setStockAdopt, getStockSync: getStockSync, getLocStock: getLocStock, transferStockToMap: transferStockToMap };
+  deleteStockSession: deleteStockSession, getStockCounts: getStockCounts, getStockPhoto: getStockPhoto, getStockPhotoLinks: getStockPhotoLinks, checkDrive: checkDrive, addStockCount: addStockCount, deleteStockCount: deleteStockCount, getStockAdopts: getStockAdopts, setStockAdopt: setStockAdopt, getStockSync: getStockSync, getLocStock: getLocStock, transferStockToMap: transferStockToMap,
+  getRefillData: getRefillData, addStockMove: addStockMove, setMinMax: setMinMax };
 // คำสั่งอ่านอย่างเดียว — คำสั่งอื่นที่สำเร็จจะเพิ่มเลขเวอร์ชันข้อมูล (เครื่องอื่นรู้ว่าต้องโหลดใหม่ โดยไม่ต้องอ่านชีททุกครั้ง)
 const READ_ACTION_RE = /^(get|list|find|ping|check)/;
 
@@ -1044,4 +1049,66 @@ function authorizeDrive() {
 function checkDrive() {
   try { const f = stkPhotoFolder_(''); return { ok: true, folder: f.getName(), url: f.getUrl() }; }
   catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
+}
+
+
+// ======================= 🚚 เติมพาร์ท (Warehouse) =======================
+// ยอดคงเหลือต่อ Part = ยอดนับล่าสุด (LocStock) − ที่ไลน์เบิกหลังนับ (Picks) + ที่ Warehouse เติม/ปรับ (StockMoves) — หน้าเว็บคำนวณ
+function readMoves_() {
+  const sh = sheetWith_(STK_MOVE_SHEET, STK_MOVE_HEADERS), n = sh.getLastRow() - 1;
+  if (n <= 0) return [];
+  return sh.getRange(2, 1, n, STK_MOVE_HEADERS.length).getValues().map(function (r) {
+    return { at: ts_(r[0]), type: String(r[1]), code: String(r[2]).trim(), qty: Number(r[3]) || 0, loc: String(r[4] || ''), by: String(r[5] || ''), note: String(r[6] || '') };
+  }).filter(function (r) { return r.code; });
+}
+function readMinMax_() {
+  const sh = sheetWith_(MINMAX_SHEET, MINMAX_HEADERS), n = sh.getLastRow() - 1, out = {};
+  if (n <= 0) return out;
+  sh.getRange(2, 1, n, MINMAX_HEADERS.length).getValues().forEach(function (r, i) {
+    const c = String(r[0]).trim(); if (c) out[c] = { min: r[1] === '' ? null : Number(r[1]), max: r[2] === '' ? null : Number(r[2]), by: String(r[3] || ''), at: ts_(r[4]), row: i + 2 };
+  });
+  return out;
+}
+/** ข้อมูลทั้งหมดของหน้า 🚚 เติมพาร์ท ในครั้งเดียว */
+function getRefillData() {
+  const stock = getLocStock();
+  let t0 = '';
+  Object.keys(stock).forEach(function (l) { const t = stock[l].cat || stock[l].at; if (t && (!t0 || t < t0)) t0 = t; });
+  const sh = pickSheet_(), n = sh.getLastRow() - 1, picks = [];
+  if (n > 0) sh.getRange(2, 1, n, PICK_HEADERS.length).getValues().forEach(function (r) {
+    if (String(r[5]) !== 'picked') return;
+    const at = ts_(r[7]); if (t0 && at < t0) return;
+    picks.push({ id: String(r[0]), key: String(r[1]), code: String(r[2]).trim(), qty: Number(r[3]) || 0, at: at });
+  });
+  const mm = readMinMax_();
+  Object.keys(mm).forEach(function (c) { delete mm[c].row; });
+  return { stock: stock, picks: picks, moves: readMoves_(), minmax: mm, at: now_() };
+}
+/** Warehouse เติมของ (refill, qty บวก) หรือปรับยอด (adjust, บวก/ลบ) */
+function addStockMove(by, m) {
+  by = cleanBy_(by); m = m || {};
+  const type = m.type === 'adjust' ? 'adjust' : 'refill', code = cleanId_(m.code, 40).toUpperCase(), qty = Number(m.qty);
+  if (!code || !isFinite(qty) || !qty || (type === 'refill' && qty < 0)) throw new Error('ข้อมูลการเติมไม่ถูกต้อง');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    sheetWith_(STK_MOVE_SHEET, STK_MOVE_HEADERS).appendRow([now_(), type, code, qty, cleanId_(m.loc, 20), by, cleanId_(m.note, 200)]);
+    return readMoves_();
+  } finally { lock.releaseLock(); }
+}
+/** ตั้งจุดสั่งเติม Min / Max ของ Part (ว่าง = ไม่ตั้ง) */
+function setMinMax(by, code, min, max) {
+  by = cleanBy_(by); code = cleanId_(code, 40).toUpperCase();
+  const f = function (v) { return v === '' || v == null ? '' : Math.max(0, Number(v) || 0); };
+  min = f(min); max = f(max);
+  if (!code) throw new Error('ไม่มีรหัส Part');
+  if (min !== '' && max !== '' && max < min) throw new Error('Max ต้องไม่น้อยกว่า Min');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const sh = sheetWith_(MINMAX_SHEET, MINMAX_HEADERS), cur = readMinMax_()[code], row = [code, min, max, by, now_()];
+    if (cur) sh.getRange(cur.row, 1, 1, MINMAX_HEADERS.length).setValues([row]); else sh.appendRow(row);
+    const out = readMinMax_(); Object.keys(out).forEach(function (c) { delete out[c].row; });
+    return out;
+  } finally { lock.releaseLock(); }
 }
