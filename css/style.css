@@ -672,3 +672,4 @@ body.tv-on { overflow: hidden; }
 /* เทียบช่อง Kingdee ↔ ผัง */
 .kd-cmp { margin: 4px 0 6px; padding: 6px 8px; border-radius: 8px; background: #f3f6fb; font-size: 13px; }
 .kd-t tr.here td { font-weight: 700; background: #e6f4ea; }
+.rf-kd { color: #8a4b00; }
