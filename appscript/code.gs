@@ -36,7 +36,7 @@ const MAX_CHANGES = 10;
 const API_ACTIONS = { ping: ping, checkPin: checkPin, renameStockCounter: renameStockCounter, getAssignments: getAssignments, saveAssignments: saveAssignments,
   revertAssignment: revertAssignment, getLog: getLog,
   reportNewPart: reportNewPart, getNewParts: getNewParts, deleteNewPart: deleteNewPart,
-  getPicks: getPicks, pickItem: pickItem, unpickItem: unpickItem, resetPicks: resetPicks,
+  getPicks: getPicks, pickItem: pickItem, unpickItem: unpickItem, setPickQty: setPickQty, resetPicks: resetPicks,
   getPickStats: getPickStats, getPickDetail: getPickDetail, getPickJobs: getPickJobs, createPickJob: createPickJob, closePickJob: closePickJob,
   getStockSessions: getStockSessions, createStockSession: createStockSession, closeStockSession: closeStockSession, reopenStockSession: reopenStockSession,
   deleteStockSession: deleteStockSession, getStockCounts: getStockCounts, getStockPhoto: getStockPhoto, getStockPhotoLinks: getStockPhotoLinks, checkDrive: checkDrive, addStockCount: addStockCount, deleteStockCount: deleteStockCount, getStockAdopts: getStockAdopts, setStockAdopt: setStockAdopt, getStockSync: getStockSync, getLocStock: getLocStock, transferStockToMap: transferStockToMap };
@@ -415,7 +415,7 @@ function readPicks_(sh, pickId) {
   }).filter(function (r) { return r.id === pickId && r.key; });
 }
 function publicPicks_(rows) {
-  return rows.filter(function (r) { return r.status === 'picked'; }).map(function (r) { return { key: r.key, code: r.code, by: r.by, at: r.at }; });
+  return rows.filter(function (r) { return r.status === 'picked'; }).map(function (r) { return { key: r.key, code: r.code, qty: r.qty, by: r.by, at: r.at }; });
 }
 
 /** รายการที่เบิกแล้วของใบเบิกนี้ */
@@ -438,6 +438,23 @@ function pickItem(by, pickId, item) {
     const vals = [pickId, key, cleanId_(item.code, 40), cleanId_(item.qty, 20), cleanId_(item.unit, 20), 'picked', by, now_(), cleanId_(item.model, 60), cleanId_(item.job, 60),
       cleanId_(item.crew, 10), cleanId_(item.total, 10), cleanId_(item.orderQty, 10)];
     if (cur) sh.getRange(cur.row, 1, 1, PICK_HEADERS.length).setValues([vals]); else sh.appendRow(vals);
+    return { rows: publicPicks_(readPicks_(sh, pickId)) };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** แก้ยอดที่เบิกจริงของรายการที่เบิกแล้ว (หน้าเบิก → แตะรายการ → แก้จำนวน) */
+function setPickQty(by, pickId, key, qty) {
+  by = cleanBy_(by); pickId = cleanId_(pickId); key = cleanId_(key, 80); qty = cleanId_(qty, 20);
+  if (!pickId || !key || qty === '' || isNaN(Number(qty)) || Number(qty) < 0) throw new Error('จำนวนไม่ถูกต้อง');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const sh = pickSheet_();
+    readPicks_(sh, pickId).filter(function (r) { return r.key === key && r.status === 'picked'; }).forEach(function (r) {
+      sh.getRange(r.row, 4).setValue(qty);
+    });
     return { rows: publicPicks_(readPicks_(sh, pickId)) };
   } finally {
     lock.releaseLock();
