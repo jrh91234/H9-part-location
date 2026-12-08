@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261208-1528'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261208-1542'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3336,18 +3336,50 @@ function pickCamStatus() {
 }
 
 // ======================= 🚚 เติมพาร์ท (Warehouse) =======================
-// ยอดคงเหลือ = ยอดนับล่าสุด (โอนเข้าผัง) − ที่ไลน์เบิกหลังนับ (ชีท Picks) + ที่ Warehouse เติม/ปรับยอด (ชีท StockMoves)
-// แผนรอผลิต = Job ที่ยังไม่ปิด: BOM × (Plan − Actual) − ที่เบิกไปแล้วของ Job นั้น → ยอดคาดการณ์ = คงเหลือ − แผนรอผลิต
-// ต้องเติม: คงเหลือ ≤ Min · ไม่พอตามแผน: ยอดคาดการณ์ < Min (หรือ < 0 ถ้ายังไม่ตั้ง Min)
+// รักษายอดให้ตรง Kingdee ก่อน Kingdee ตัดจริง (Kingdee ตัดหลังประกอบเป็น FG และ Warehouse รับเข้า → ช้า)
+//   คงเหลือ (ตามระบบ) = ยอดนับล่าสุด − ใช้จริง + เติม/ปรับ
+//     ใช้จริง = BOM × จำนวนที่ผลิตได้หลังเวลานับ (สแกนบาร์โค้ด OK จากชีท barcode record แท็บ Log — ระบบ Job-order-tracking)
+//   จอง (ลบหลอก) = Job ที่เริ่มแล้ว (สแกนตัวแรกแล้ว หรือมีการเบิกแล้ว) และยังไม่ปิด: BOM × (Plan − ผลิตแล้ว) → ให้ Warehouse เตรียมของ
+//   คาดการณ์ = คงเหลือ − จอง · รอเริ่ม = Job ที่ยังไม่เริ่ม (แสดงเป็นข้อมูล)
+//   ต้องเติม: คงเหลือ ≤ Min · ไม่พอ: คาดการณ์ < Min (หรือ < 0 ถ้ายังไม่ตั้ง Min)
+var BC_LOG_URL = 'https://docs.google.com/spreadsheets/d/1OX5aKM-TuJPJIT_7v3Lq5WcvixxUo3ppt0c17Wqz8iE/export?format=csv&gid=0';
+var BC = { jobs: null, at: 0, err: '', loading: null };   // jobs: { 'JOB|MODEL': { job, model, ts: [เวลาสแกน OK เรียงน้อย→มาก] } }
 var RF = jget('h9pl_refill') || { data: null };
 RF.loading = false; RF.err = '';
+// วันที่ใน Log: "D/M/พ.ศ. H:M:S" (เวลาไทย)
+function bcTime(v) {
+  var m = String(v || '').trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?/); if (!m) return 0;
+  var y = +m[3]; if (y > 2400) y -= 543;
+  return Date.UTC(y, +m[2] - 1, +m[1], +m[4], +m[5], +(m[6] || 0)) - 7 * 3600000;   // เวลาไทย (UTC+7) ไม่ขึ้นกับเขตเวลาของเครื่อง
+}
+function loadBarcodeLog() {
+  if (BC.loading) return BC.loading;
+  BC.loading = fetch(BC_LOG_URL + '&_t=' + Date.now()).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }).then(function (t) {
+    if (/^\s*</.test(t)) throw new Error('ชีท barcode record ไม่ได้เปิดให้อ่าน');
+    var rows = parseCsv(t), h = (rows[0] || []).map(function (x) { return String(x).trim().toLowerCase(); });
+    var ci = function (n) { return h.indexOf(n); }, cT = ci('date/time'), cJ = ci('job order'), cM = ci('model'), cS = ci('status');
+    if (cT < 0) cT = 0; if (cJ < 0) cJ = 1; if (cM < 0) cM = 2; if (cS < 0) cS = 4;
+    var J = {};
+    for (var i = 1; i < rows.length; i++) {
+      var r = rows[i]; if (String(r[cS] || '').trim().toUpperCase() !== 'OK') continue;
+      var job = String(r[cJ] || '').trim(), model = String(r[cM] || '').trim(), ts = bcTime(r[cT]);
+      if (!model || !ts) continue;
+      var k = job + '|' + model; (J[k] = J[k] || { job: job, model: model, ts: [] }).ts.push(ts);
+    }
+    Object.keys(J).forEach(function (k) { J[k].ts.sort(function (a, b) { return a - b; }); });
+    BC.jobs = J; BC.at = Date.now(); BC.err = ''; BC.loading = null;
+  }, function (e) { BC.err = 'ดึงยอดผลิต (บาร์โค้ด) ไม่ได้: ' + (e.message || e); BC.loading = null; });
+  return BC.loading;
+}
+// จำนวนที่สแกนได้ตั้งแต่เวลา t (ts เรียงแล้ว → binary search)
+function bcCountSince(ts, t) { var lo = 0, hi = ts.length; while (lo < hi) { var m = (lo + hi) >> 1; if (ts[m] < t) lo = m + 1; else hi = m; } return ts.length - lo; }
 function loadRefill(force) {
   if (!apiUrl()) { RF.err = 'ยังไม่ได้ต่อ Google Sheet'; renderRefillIfActive(); return Promise.resolve(); }
   if (RF.loading) return RF.loading;
   if (!force && RF.data && Date.now() - (RF.at || 0) < 60000) return Promise.resolve();
   renderRefillIfActive();
-  var jobsP = Promise.all([loadJobs().catch(function () {}), loadAppJobs().catch(function () {}), loadWh().catch(function () {})]);
-  RF.loading = Promise.all([api('getRefillData'), jobsP]).then(function (res) {
+  var side = Promise.all([loadJobs(true).catch(function () {}), loadAppJobs().catch(function () {}), loadWh().catch(function () {}), loadBarcodeLog(), KD.snap ? null : loadKd(true)]);
+  RF.loading = Promise.all([api('getRefillData'), side]).then(function (res) {
     RF.data = res[0]; RF.at = Date.now(); RF.err = ''; RF.loading = false;
     if (RF.data && RF.data.stock) setLocStock(RF.data.stock);
     jset('h9pl_refill', { data: RF.data, at: RF.at });
@@ -3357,15 +3389,27 @@ function loadRefill(force) {
   });
   return RF.loading;
 }
-function renderRefillIfActive() { if (S.tab === 'refill' && $('modal').classList.contains('hidden')) renderRefill(); }
+setInterval(function () { if (S.tab === 'refill' && !document.hidden) loadRefill(true); }, 120000);   // อัปเดตทุก 2 นาทีระหว่างเปิดหน้า
+function renderRefillIfActive() { if (S.tab === 'refill' && $('modal').classList.contains('hidden') && !(document.activeElement && document.activeElement.id === 'rfQ')) renderRefill(); }
 function rfTime(s) { var d = Date.parse(String(s || '').replace(' ', 'T') + (/[Z+]/.test(String(s)) ? '' : '+07:00')); return isNaN(d) ? 0 : d; }
 // รหัส Part ที่ใช้บนชั้นวาง H9 ของรายการ BOM (ตรงกับ part_code ที่บันทึกตอนเบิก)
 function bomItemCode(a) { var p = (a.locs && a.locs[0]) || a.parts[0]; return p ? p.code : ''; }
+// BOM ต่อ 1 ตัวของรุ่น → { code: จำนวนต่อตัว } (cache ต่อรุ่น)
+var BOM_PER = {};
+function bomPer(model) {
+  var m = bomModelFor(model); if (!m) return null;
+  if (BOM_PER[m] && BOM_PER[m].at === (WHB && WHB.at)) return BOM_PER[m].per;
+  var plan = pickPlan(m, 1), per = {};
+  if (plan) plan.pick.concat(plan.wait).forEach(function (a) { var c = bomItemCode(a); if (c) per[c] = (per[c] || 0) + a.per; });
+  BOM_PER[m] = { at: WHB && WHB.at, per: per };
+  return per;
+}
+function r3(n) { return Math.round(n * 1000) / 1000; }
 function refillRows() {
   var D = RF.data; if (!D) return [];
   var P = {};   // code → แถว
   function row(code) {
-    if (!P[code]) { var p = (byCode[code] || [])[0] || null; P[code] = { code: code, p: p, locs: [], base: 0, t0: 0, picked: 0, refill: 0, adj: 0, demand: 0, jobs: [], unit: '' }; }
+    if (!P[code]) { var p = (byCode[code] || [])[0] || null; P[code] = { code: code, p: p, locs: [], base: 0, t0: 0, used: 0, picked: 0, refill: 0, adj: 0, resv: 0, wait: 0, jobs: [], unit: '' }; }
     return P[code];
   }
   Object.keys(D.stock || {}).forEach(function (l) {
@@ -3375,45 +3419,66 @@ function refillRows() {
   });
   (D.picks || []).forEach(function (k) { var r = P[k.code]; if (r && rfTime(k.at) >= r.t0) r.picked += k.qty; });
   (D.moves || []).forEach(function (m) { var r = P[m.code]; if (!r || rfTime(m.at) < r.t0) return; if (m.type === 'adjust') r.adj += m.qty; else r.refill += m.qty; });
-  // แผนรอผลิต (Job ที่ยังไม่ปิดและยังผลิตไม่ครบ)
+  // ใช้จริง: BOM × จำนวนที่ผลิตได้หลังเวลานับของ Part นั้น · ผลิตแล้วทั้งหมดต่อ Job (ใช้คิดยอดจอง)
+  var made = {}, firstScan = {};
+  if (BC.jobs && WHB) Object.keys(BC.jobs).forEach(function (k) {
+    var g = BC.jobs[k], per = bomPer(g.model);
+    made[g.job] = (made[g.job] || 0) + g.ts.length;
+    if (g.ts.length && (!firstScan[g.job] || g.ts[0] < firstScan[g.job])) firstScan[g.job] = g.ts[0];
+    if (!per) return;
+    Object.keys(per).forEach(function (c) {
+      var r = P[c]; if (!r) return;
+      var n = bcCountSince(g.ts, r.t0); if (!n) return;
+      r.used += per[c] * n;
+    });
+  });
+  // จอง (Job เริ่มแล้ว) / รอเริ่ม (Job ยังไม่เริ่ม)
   if (WHB) {
-    var pickedBy = {};
-    (D.picks || []).forEach(function (k) { var x = pickedBy[k.id] = pickedBy[k.id] || {}; x[k.key] = (x[k.key] || 0) + k.qty; });
+    var pickedJob = {};
+    (D.picks || []).forEach(function (k) { if (/^JOB:/.test(k.id)) pickedJob[k.id.slice(4)] = 1; });
     allJobs().forEach(function (j) {
-      var left = (+j.plan || 0) - (+j.act || 0); if (j.closed || left <= 0) return;
-      var m = bomModelFor(j.model), plan = m && pickPlan(m, left); if (!plan) return;
-      var got = pickedBy['JOB:' + j.no] || {};
-      plan.pick.concat(plan.wait).forEach(function (a) {
-        var c = bomItemCode(a), r = P[c]; if (!r) return;
-        var need = Math.max(0, a.need - (got[a.key] || 0)); if (!need) return;
-        r.demand += need; r.jobs.push({ no: j.no, model: j.model, need: need });
+      if (j.closed) return;
+      var done = Math.max(+j.act || 0, made[j.no] || 0), left = (+j.plan || 0) - done; if (left <= 0) return;
+      var per = bomPer(j.model); if (!per) return;
+      var started = !!(firstScan[j.no] || pickedJob[j.no]);
+      Object.keys(per).forEach(function (c) {
+        var r = P[c]; if (!r) return;
+        var need = per[c] * left;
+        if (started) r.resv += need; else r.wait += need;
+        r.jobs.push({ no: j.no, model: j.model, plan: +j.plan || 0, done: done, need: r3(need), started: started, first: firstScan[j.no] || 0 });
       });
     });
   }
   var MM = D.minmax || {};
   return Object.keys(P).map(function (c) {
     var r = P[c], mm = MM[c] || {};
-    r.onhand = Math.round((r.base - r.picked + r.refill + r.adj) * 1000) / 1000;
-    r.proj = Math.round((r.onhand - r.demand) * 1000) / 1000;
+    r.used = r3(r.used); r.resv = r3(r.resv); r.wait = r3(r.wait);
+    r.onhand = r3(r.base - r.used + r.refill + r.adj);
+    r.proj = r3(r.onhand - r.resv);
     r.min = mm.min != null ? mm.min : null; r.max = mm.max != null ? mm.max : null;
     r.st = r.min != null && r.onhand <= r.min ? 'low' : (r.min != null ? r.proj < r.min : r.proj < 0) ? 'plan' : 'ok';
     var target = r.max != null ? r.max : r.min != null ? r.min : 0;
     r.fill = r.st === 'ok' ? 0 : Math.max(0, Math.ceil(target - r.proj));
     r.unit = r.unit || (r.p ? partUnit(r.p) : '');
+    r.kd = KD.snap ? r.locs.reduce(function (t, l) { var q = kdLocQty(l, c); return t + (q === '' ? 0 : q); }, 0) : null;
     return r;
   }).sort(function (a, b) { return (a.p && b.p ? locOrder(a.p, b.p) : a.p ? -1 : b.p ? 1 : 0) || (a.code < b.code ? -1 : 1); });
 }
 function refillRowHtml(r) {
   var name = r.p ? r.p.name : extraName(r.code), stl = { low: '🔴 ต้องเติม', plan: '🟠 ไม่พอตามแผน', ok: '🟢 พอ' }[r.st];
+  var kdLag = r.kd != null ? r3(r.kd - r.onhand) : null;
   return '<div class="rf-row ' + r.st + '" data-rf="' + esc(r.code) + '">' +
     '<div class="rf-top">' + r.locs.map(function (l) { return '<span class="pk-loc">' + esc(shortLoc(l)) + '</span>'; }).join('') +
       '<span class="rf-st">' + stl + '</span>' + (r.fill ? '<span class="rf-fill">เติม ' + esc(fmtQ(r.fill)) + ' <small>' + esc(r.unit) + '</small></span>' : '') + '</div>' +
     '<div class="rf-mid">' + (r.p ? imgTag(partImgId(r.p), 120, 'pk-img') : '') + '<div><b>' + esc(r.code) + '</b> · ' + esc(name) +
       '<div class="rf-nums"><span>คงเหลือ <b>' + esc(fmtQ(r.onhand)) + '</b></span>' +
-        '<span>แผนรอผลิต <b>' + esc(fmtQ(r.demand)) + '</b></span>' +
+        '<span>จอง <b>' + esc(fmtQ(r.resv)) + '</b></span>' +
         '<span>คาดการณ์ <b class="' + (r.proj < 0 ? 'neg' : '') + '">' + esc(fmtQ(r.proj)) + '</b></span>' +
+        (r.wait ? '<span>รอเริ่ม <b>' + esc(fmtQ(r.wait)) + '</b></span>' : '') +
         '<span>Min/Max <b>' + (r.min != null ? esc(fmtQ(r.min)) : '–') + ' / ' + (r.max != null ? esc(fmtQ(r.max)) : '–') + '</b></span></div>' +
-      '<div class="small muted">นับ ' + esc(fmtQ(r.base)) + ' − เบิก ' + esc(fmtQ(r.picked)) + ' + เติม ' + esc(fmtQ(r.refill)) + (r.adj ? ' ' + (r.adj > 0 ? '+' : '−') + ' ปรับ ' + esc(fmtQ(Math.abs(r.adj))) : '') + ' ' + esc(r.unit) + '</div>' +
+      '<div class="small muted">นับ ' + esc(fmtQ(r.base)) + ' − ใช้จริง(ผลิต) ' + esc(fmtQ(r.used)) + ' + เติม ' + esc(fmtQ(r.refill)) + (r.adj ? ' ' + (r.adj > 0 ? '+' : '−') + ' ปรับ ' + esc(fmtQ(Math.abs(r.adj))) : '') + ' ' + esc(r.unit) +
+        (r.picked ? ' · เบิกไปไลน์ ' + esc(fmtQ(r.picked)) : '') + '</div>' +
+      (kdLag != null ? '<div class="small ' + (kdLag ? 'rf-kd' : 'muted') + '">Kingdee ช่องนี้ ' + esc(kdFmt(r.kd)) + (kdLag > 0 ? ' · Kingdee ยังไม่ตัด ' + esc(fmtQ(kdLag)) : kdLag < 0 ? ' · Kingdee น้อยกว่าระบบ ' + esc(fmtQ(-kdLag)) : ' · ตรงกัน ✓') + '</div>' : '') +
     '</div></div></div>';
 }
 function renderRefill() {
@@ -3427,9 +3492,9 @@ function renderRefill() {
   });
   var nomin = rows.filter(function (r) { return r.min == null; }).length;
   $('main').innerHTML = '<div class="set-head"><b>🚚 เติมพาร์ท (Warehouse)</b><button class="btn sm" id="rfRe">🔄</button></div>' +
-    '<div class="small muted">ยอดคงเหลือ = ยอดนับล่าสุด − ที่ไลน์เบิก + ที่ Warehouse เติม · แผนรอผลิต = Job ที่ยังผลิตไม่ครบ (BOM × ส่วนที่เหลือ − ที่เบิกไปแล้ว)' +
-      (RF.data ? ' · อัปเดต ' + esc(fmtTime(RF.at)) : '') + (RF.loading ? ' · ⏳ กำลังโหลด…' : '') + '</div>' +
-    (RF.err ? '<div class="msg warn small">' + esc(RF.err) + '</div>' : '') +
+    '<div class="small muted">คงเหลือ = ยอดนับล่าสุด − ใช้จริง (BOM × ที่ผลิตได้หลังนับ จากสแกนบาร์โค้ด) + เติม · จอง = Job ที่เริ่มแล้ว: BOM × (Plan − ผลิตแล้ว) · คาดการณ์ = คงเหลือ − จอง' +
+      (RF.data ? ' · อัปเดต ' + esc(fmtTime(RF.at)) : '') + (BC.at ? ' · ยอดผลิต ' + esc(fmtTime(BC.at)) : '') + (RF.loading ? ' · ⏳ กำลังโหลด…' : '') + '</div>' +
+    (RF.err ? '<div class="msg warn small">' + esc(RF.err) + '</div>' : '') + (BC.err ? '<div class="msg warn small">' + esc(BC.err) + '</div>' : '') +
     (!RF.data ? '<div class="msg idle">' + (RF.loading ? '⏳ กำลังโหลด…' : 'ยังไม่มีข้อมูล') + '</div>' :
       !rows.length ? '<div class="msg idle">ยังไม่มียอดนับสต๊อกที่โอนเข้าผัง — นับสต๊อกแล้วให้แอดมินกดโอนเข้าผังก่อน</div>' :
       '<div class="filters">' + [['need', '🚨 ต้องเติม / ไม่พอ ' + (cnt.low + cnt.plan)], ['all', 'ทั้งหมด ' + rows.length], ['nomin', '⚙ ยังไม่ตั้ง Min ' + nomin]].map(function (c) {
@@ -3450,8 +3515,10 @@ function openRefillItem(r) {
   if (!r) return;
   var y = window.scrollY;
   openModal('<h3>🚚 ' + esc(r.code) + '</h3><div>' + esc(r.p ? r.p.name : extraName(r.code)) + ' · ' + r.locs.map(shortLoc).join(', ') + '</div>' +
-    '<div class="rf-nums"><span>คงเหลือ <b>' + esc(fmtQ(r.onhand)) + '</b></span><span>แผนรอผลิต <b>' + esc(fmtQ(r.demand)) + '</b></span><span>คาดการณ์ <b>' + esc(fmtQ(r.proj)) + '</b></span></div>' +
-    (r.jobs.length ? '<details class="small"><summary>Job ที่ยังรอผลิต ' + r.jobs.length + ' งาน</summary>' + r.jobs.map(function (j) { return '<div>' + esc(j.no) + ' · ' + esc(j.model) + ' → ' + esc(fmtQ(j.need)) + '</div>'; }).join('') + '</details>' : '') +
+    '<div class="rf-nums"><span>คงเหลือ <b>' + esc(fmtQ(r.onhand)) + '</b></span><span>จอง <b>' + esc(fmtQ(r.resv)) + '</b></span><span>คาดการณ์ <b>' + esc(fmtQ(r.proj)) + '</b></span><span>รอเริ่ม <b>' + esc(fmtQ(r.wait)) + '</b></span></div>' +
+    '<div class="small muted">นับ ' + esc(fmtQ(r.base)) + ' (' + esc(fmtTime(r.t0)) + ') − ใช้จริง ' + esc(fmtQ(r.used)) + ' + เติม ' + esc(fmtQ(r.refill)) + (r.adj ? ' · ปรับ ' + esc(fmtQ(r.adj)) : '') + (r.kd != null ? ' · Kingdee ช่องนี้ ' + esc(kdFmt(r.kd)) : '') + '</div>' +
+    (r.jobs.length ? '<details class="small"><summary>Job ที่ใช้ Part นี้ ' + r.jobs.length + ' งาน</summary>' + r.jobs.map(function (j) {
+      return '<div>' + (j.started ? '▶️ เริ่มแล้ว' : '⏸ รอเริ่ม') + ' · ' + esc(j.no) + ' · ' + esc(j.model) + ' · ผลิต ' + j.done + '/' + j.plan + ' → ' + (j.started ? 'จอง ' : 'ต้องใช้ ') + esc(fmtQ(j.need)) + '</div>'; }).join('') + '</details>' : '') +
     '<div class="seg rf-seg"><button data-rft="refill" class="active">➕ เติมของ</button><button data-rft="adjust">± ปรับยอด</button></div>' +
     '<div class="pkq"><label for="rfQty" id="rfQtyL">จำนวนที่เติม (' + esc(r.unit) + ')</label><div class="pkq-in"><button type="button" class="btn" id="rfMinus">−</button>' +
       '<input id="rfQty" type="number" inputmode="decimal" step="any" value="' + esc(r.fill ? fmtQ(r.fill) : '') + '"><button type="button" class="btn" id="rfPlus">+</button>' +
