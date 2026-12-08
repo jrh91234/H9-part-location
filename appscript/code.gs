@@ -14,7 +14,7 @@ const LOG_HEADERS = ['at', 'by', 'action', 'location', 'old_code', 'new_code', '
 const NEW_SHEET = 'NewParts'; // Part ที่สแกนเจอแต่ไม่มีในระบบ (แจ้งจากหน้าเว็บ) — เก็บไว้ทำ Location
 const NEW_HEADERS = ['reported_at', 'reported_by', 'part_code', 'name', 'found_at', 'note', 'raw_scan', 'spec'];
 const PICK_SHEET = 'Picks'; // ใบเบิก (หน้า 🧾 เบิก) — ทุกเครื่องเห็นว่ารายการไหนเบิกแล้ว
-const PICK_HEADERS = ['pick_id', 'item_key', 'part_code', 'qty', 'unit', 'status', 'by', 'at', 'model', 'job', 'crew', 'total', 'order_qty'];
+const PICK_HEADERS = ['pick_id', 'item_key', 'part_code', 'qty', 'unit', 'status', 'by', 'at', 'model', 'job', 'crew', 'total', 'order_qty', 'remark'];
 const PJOB_SHEET = 'PickJobs'; // Job ที่สร้างในแอป (ตอนไม่มี Job order ให้เลือก) — ไม่แตะระบบ Job-order-tracking
 const PJOB_HEADERS = ['job_no', 'model', 'qty', 'status', 'created_by', 'created_at', 'closed_by', 'closed_at', 'note'];
 const STK_SESS_SHEET = 'StockSessions'; // รอบนับสต๊อก (เปิด/ปิดรอบได้ · นับหลายเครื่องพร้อมกัน)
@@ -411,11 +411,11 @@ function readPicks_(sh, pickId) {
   const n = sh.getLastRow() - 1;
   if (n <= 0) return [];
   return sh.getRange(2, 1, n, PICK_HEADERS.length).getValues().map(function (r, i) {
-    return { row: i + 2, id: String(r[0]), key: String(r[1]), code: String(r[2]), qty: String(r[3]), unit: String(r[4]), status: String(r[5]), by: String(r[6]), at: ts_(r[7]) };
+    return { row: i + 2, id: String(r[0]), key: String(r[1]), code: String(r[2]), qty: String(r[3]), unit: String(r[4]), status: String(r[5]), by: String(r[6]), at: ts_(r[7]), remark: String(r[13] || '') };
   }).filter(function (r) { return r.id === pickId && r.key; });
 }
 function publicPicks_(rows) {
-  return rows.filter(function (r) { return r.status === 'picked'; }).map(function (r) { return { key: r.key, code: r.code, qty: r.qty, by: r.by, at: r.at }; });
+  return rows.filter(function (r) { return r.status === 'picked'; }).map(function (r) { return { key: r.key, code: r.code, qty: r.qty, unit: r.unit, remark: r.remark, by: r.by, at: r.at }; });
 }
 
 /** รายการที่เบิกแล้วของใบเบิกนี้ */
@@ -423,7 +423,7 @@ function getPicks(pickId) { return publicPicks_(readPicks_(pickSheet_(), cleanId
 
 /**
  * ทำเครื่องหมายเบิกแล้ว · ถ้ามีคนเบิกรายการนี้ไปก่อนแล้ว → ไม่บันทึกซ้ำ ตอบ conflict กลับไป
- * item: { key, code, qty, unit, model, job }
+ * item: { key, code, qty, unit, model, job, remark } · key ขึ้นต้น X: = Part ที่เพิ่มเข้ามาทีหลัง (นอก BOM)
  */
 function pickItem(by, pickId, item) {
   by = cleanBy_(by); pickId = cleanId_(pickId); item = item || {};
@@ -436,7 +436,7 @@ function pickItem(by, pickId, item) {
     const cur = rows.filter(function (r) { return r.key === key; })[0];
     if (cur && cur.status === 'picked') return { conflict: { key: key, by: cur.by, at: cur.at }, rows: publicPicks_(rows) };
     const vals = [pickId, key, cleanId_(item.code, 40), cleanId_(item.qty, 20), cleanId_(item.unit, 20), 'picked', by, now_(), cleanId_(item.model, 60), cleanId_(item.job, 60),
-      cleanId_(item.crew, 10), cleanId_(item.total, 10), cleanId_(item.orderQty, 10)];
+      cleanId_(item.crew, 10), cleanId_(item.total, 10), cleanId_(item.orderQty, 10), cleanId_(item.remark, 200)];
     if (cur) sh.getRange(cur.row, 1, 1, PICK_HEADERS.length).setValues([vals]); else sh.appendRow(vals);
     return { rows: publicPicks_(readPicks_(sh, pickId)) };
   } finally {
@@ -590,7 +590,7 @@ function getPickDetail(pickId) {
   const sh = pickSheet_(), n = sh.getLastRow() - 1;
   if (n <= 0 || !pickId) return [];
   return sh.getRange(2, 1, n, PICK_HEADERS.length).getValues().filter(function (r) { return String(r[0]) === pickId && String(r[5]) === 'picked'; })
-    .map(function (r) { return { key: String(r[1]), code: String(r[2]), qty: String(r[3]), unit: String(r[4]), by: String(r[6]), at: ts_(r[7]), crew: String(r[10] || '') }; })
+    .map(function (r) { return { key: String(r[1]), code: String(r[2]), qty: String(r[3]), unit: String(r[4]), by: String(r[6]), at: ts_(r[7]), crew: String(r[10] || ''), remark: String(r[13] || '') }; })
     .sort(function (a, b) { return a.at < b.at ? -1 : 1; });
 }
 
