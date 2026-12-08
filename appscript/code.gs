@@ -39,7 +39,9 @@ const API_ACTIONS = { ping: ping, checkPin: checkPin, renameStockCounter: rename
   getPicks: getPicks, pickItem: pickItem, unpickItem: unpickItem, resetPicks: resetPicks,
   getPickStats: getPickStats, getPickDetail: getPickDetail, getPickJobs: getPickJobs, createPickJob: createPickJob, closePickJob: closePickJob,
   getStockSessions: getStockSessions, createStockSession: createStockSession, closeStockSession: closeStockSession, reopenStockSession: reopenStockSession,
-  deleteStockSession: deleteStockSession, getStockCounts: getStockCounts, getStockPhoto: getStockPhoto, getStockPhotoLinks: getStockPhotoLinks, checkDrive: checkDrive, addStockCount: addStockCount, deleteStockCount: deleteStockCount, getStockAdopts: getStockAdopts, setStockAdopt: setStockAdopt };
+  deleteStockSession: deleteStockSession, getStockCounts: getStockCounts, getStockPhoto: getStockPhoto, getStockPhotoLinks: getStockPhotoLinks, checkDrive: checkDrive, addStockCount: addStockCount, deleteStockCount: deleteStockCount, getStockAdopts: getStockAdopts, setStockAdopt: setStockAdopt, getStockSync: getStockSync };
+// คำสั่งอ่านอย่างเดียว — คำสั่งอื่นที่สำเร็จจะเพิ่มเลขเวอร์ชันข้อมูล (เครื่องอื่นรู้ว่าต้องโหลดใหม่ โดยไม่ต้องอ่านชีททุกครั้ง)
+const READ_ACTION_RE = /^(get|list|find|ping|check)/;
 
 function doPost(e) {
   let out;
@@ -48,6 +50,7 @@ function doPost(e) {
     const fn = API_ACTIONS[req.action];
     if (!fn) throw new Error('ไม่รู้จักคำสั่ง: ' + req.action);
     out = { ok: true, data: fn.apply(null, Array.isArray(req.args) ? req.args : []) };
+    if (!READ_ACTION_RE.test(req.action)) bumpDataVer_();
   } catch (err) {
     out = { ok: false, error: (err && err.message) || String(err) };
   }
@@ -58,6 +61,74 @@ function doPost(e) {
 function doGet() {
   return ContentService.createTextOutput(JSON.stringify({ ok: true, app: 'H9 Part Location API', time: new Date().toISOString() }))
     .setMimeType(ContentService.MimeType.JSON);
+}
+
+// ======================= รองรับคนใช้พร้อมกันจำนวนมาก =======================
+// เลขเวอร์ชันข้อมูล: เพิ่มทุกครั้งที่มีการเขียน · เครื่องที่ถามด้วยเวอร์ชันเดิมได้คำตอบ {same:true} ทันที (ไม่อ่านชีท)
+function curDataVer_() {
+  const c = CacheService.getScriptCache();
+  let v = c.get('dver');
+  if (!v) { v = PropertiesService.getScriptProperties().getProperty('DATA_VER') || '1'; c.put('dver', v, 21600); }
+  return v;
+}
+function bumpDataVer_() {
+  try {
+    const v = String(Date.now()) + Math.floor(Math.random() * 1000);
+    CacheService.getScriptCache().put('dver', v, 21600);
+    PropertiesService.getScriptProperties().setProperty('DATA_VER', v);
+  } catch (e) { /* ไม่เป็นไร — รอบถัดไปจะตรวจใหม่ */ }
+}
+// CacheService เก็บได้ค่าละ ~100KB → แบ่งเป็นชิ้น
+function cacheGetBig_(key) {
+  const c = CacheService.getScriptCache(), head = c.get(key);
+  if (!head) return null;
+  const n = Number(head);
+  if (!(n > 0)) return null;
+  const keys = []; for (let i = 0; i < n; i++) keys.push(key + '#' + i);
+  const parts = c.getAll(keys); let s = '';
+  for (let i = 0; i < n; i++) { if (parts[keys[i]] == null) return null; s += parts[keys[i]]; }
+  try { return JSON.parse(s); } catch (e) { return null; }
+}
+function cachePutBig_(key, obj, ttl) {
+  try {
+    const s = JSON.stringify(obj), size = 90000, map = {};
+    if (s.length > size * 80) return;
+    let n = 0; for (let i = 0; i < s.length; i += size) map[key + '#' + (n++)] = s.slice(i, i + size);
+    const c = CacheService.getScriptCache(); c.putAll(map, ttl); c.put(key, String(n || 1), ttl);
+    if (!n) c.put(key + '#0', '', ttl);
+  } catch (e) { /* แคชเต็ม → คำนวณใหม่ครั้งหน้า */ }
+}
+/** โหลดข้อมูลหน้านับสต๊อกในคำสั่งเดียว (รอบนับ + ผลนับ + ยึดยอด) — แคชตามเวอร์ชันข้อมูล
+ *  knownVer ตรงกับปัจจุบัน → { same:true, ver } */
+function getStockSync(sessionId, knownVer) {
+  sessionId = cleanId_(sessionId, 40);
+  const ver = curDataVer_();
+  if (knownVer && String(knownVer) === ver) return { same: true, ver: ver };
+  const key = 'ss:' + sessionId + ':' + ver;
+  let hit = cacheGetBig_(key);
+  if (hit) return hit;
+  // หลายเครื่องถามพร้อมกัน → ให้คำนวณทีละเครื่อง เครื่องที่เหลือรอใช้ผลจากแคช
+  const lock = LockService.getUserLock();
+  const got = lock.tryLock(10000);
+  try {
+    hit = cacheGetBig_(key);
+    if (hit) return hit;
+    const latest = cacheGetBig_('ss:' + sessionId + ':latest');
+    // เพิ่งคำนวณไปไม่ถึง 3 วิ → ใช้ผลนั้น (เฉพาะรอบดึงปกติ · เครื่องที่เพิ่งบันทึกส่ง knownVer ว่าง = ต้องการข้อมูลล่าสุดจริง)
+    if (knownVer && latest && Date.now() - (latest.t || 0) < 3000) return latest.p;
+    const sessions = getStockSessions();
+    const out = { ver: ver, sessions: sessions, rows: [], adopt: {} };
+    if (sessionId) {
+      const sess = readStkSess_(stkSessSheet_()).find(function (r) { return r.id === sessionId; });
+      try { requireStockSessionNotDeleted_(sess); out.rows = publicStkCnt_(readStkCnt_(stkCntSheet_(), sessionId)); out.adopt = stkAdoptMap_(sessionId); }
+      catch (e) { out.deleted = (e && e.message) || String(e); }
+    }
+    cachePutBig_(key, out, 180);
+    cachePutBig_('ss:' + sessionId + ':latest', { t: Date.now(), p: out }, 60);
+    return out;
+  } finally {
+    if (got) lock.releaseLock();
+  }
 }
 
 // ======================= เมนูใน Google Sheet =======================
@@ -560,6 +631,14 @@ function readStkCnt_(sh, sessionId) {
       code: String(r[3]).trim(), spec: String(r[4] || ''), qty: Number(r[5]) || 0, calc: String(r[9] || ''), by: String(r[10]), at: ts_(r[11]), note: String(r[12] || '') };
   }).filter(function (r) { return (!sessionId || r.sid === sessionId) && r.loc; });
 }
+// อ่านเฉพาะคอลัมน์ที่ใช้ตรวจซ้ำ/หาครั้งที่ (session, loc, round … by) — เบากว่าอ่านทั้งแถว
+function readStkCntKeys_(sh, sessionId) {
+  const n = sh.getLastRow() - 1;
+  if (n <= 0) return [];
+  return sh.getRange(2, 1, n, 11).getValues().map(function (r) {
+    return { sid: String(r[0]).trim(), loc: String(r[1]).trim(), round: Number(r[2]) || 1, by: String(r[10]) };
+  }).filter(function (r) { return r.sid === sessionId && r.loc; });
+}
 function stkPhotoSheet_() { return sheetWith_(STK_PHOTO_SHEET, STK_PHOTO_HEADERS); }
 // ช่อง/ครั้งที่ที่มีรูปแนบ (อ่านเฉพาะ 3 คอลัมน์แรก ไม่อ่านตัวรูป)
 function stkPhotoSet_(sessionId) {
@@ -726,44 +805,53 @@ function addStockCount(by, sessionId, item) {
   const code = cleanId_(item.code, 40).toUpperCase();
   const calc = cleanId_(item.calc, 80);
   const note = cleanId_(item.note, 200);
+  // ตรวจรูปก่อนล็อก (งานหนัก) · สร้างไฟล์ใน Drive หลังปล่อยล็อก → คนอื่นไม่ต้องรอ
+  const photos = [];
+  (Array.isArray(item.photos) ? item.photos : item.photo ? [item.photo] : []).slice(0, 3).forEach(function (ph) {
+    ph = String(ph || '');
+    const m = ph.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+\/=]+)$/);
+    if (m && ph.length <= 3000000) photos.push({ ph: ph, mime: m[1], b64: m[2] });
+  });
+  const pc = parseCalc_(calc) || {}, num = function (v) { v = Number(v); return isFinite(v) && v > 0 ? v : ''; };
+  const boxes = num(item.boxes !== undefined ? item.boxes : pc.boxes), per = num(item.perBox !== undefined ? item.perBox : pc.per), rem = num(item.remainder !== undefined ? item.remainder : pc.rem);
+  const sh = stkCntSheet_();
+  let round, at;
   const lock = LockService.getScriptLock();
-  lock.waitLock(20000);
+  lock.waitLock(30000);
   try {
     const sess = readStkSess_(stkSessSheet_()).filter(function (s) { return s.id === sessionId; })[0];
     if (!sess) throw new Error('ไม่พบรอบนับสต๊อก ' + sessionId);
     requireStockSessionNotDeleted_(sess);
     if (sess.status === 'closed') throw new Error('รอบนับสต๊อกนี้ปิดแล้ว (เปิดรอบใหม่ก่อนบันทึก)');
-    const sh = stkCntSheet_(), rows = readStkCnt_(sh, sessionId);
+    const rows = readStkCntKeys_(sh, sessionId);
     // กติกา: 1 คนนับได้ 1 ครั้งต่อช่อง (กันบันทึกซ้ำ / กดซ้ำ / นับซ้ำจากเครื่องอื่น)
     const me = String(by || '').trim().toLowerCase();
     const dup = me && rows.filter(function (r) { return r.loc === loc && String(r.by || '').trim().toLowerCase() === me; })[0];
     if (dup) throw new Error('STK_DUP:' + by + ' นับช่อง ' + loc.replace(/^H9-/, '') + ' ไปแล้ว (ครั้งที่ ' + dup.round + ') — 1 คนนับได้ 1 ครั้งต่อช่อง');
     let maxR = 0;
     rows.forEach(function (r) { if (r.loc === loc && r.round > maxR) maxR = r.round; });
-    const round = maxR + 1, at = now_();
-    const pc = parseCalc_(calc) || {}, num = function (v) { v = Number(v); return isFinite(v) && v > 0 ? v : ''; };
-    const boxes = num(item.boxes !== undefined ? item.boxes : pc.boxes), per = num(item.perBox !== undefined ? item.perBox : pc.per), rem = num(item.remainder !== undefined ? item.remainder : pc.rem);
+    round = maxR + 1; at = now_();
     sh.appendRow([sessionId, loc, String(round), code, cleanId_(item.spec, 60), qRound, boxes, per, rem, calc, by, at, note, cleanId_(item.unit, 12)]);
-    let photoErr = '';
-    (Array.isArray(item.photos) ? item.photos : item.photo ? [item.photo] : []).slice(0, 3).forEach(function (ph, i) {
-      ph = String(ph || '');
-      const m = ph.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+\/=]+)$/);
-      if (!m || ph.length > 3000000) return;
-      try {
-        const name = sessionId + '_' + loc.replace(/^H9-/, '') + '_r' + round + '_' + (i + 1) + '_' + at.replace(/[-:T]/g, '') + '.' + (m[1] === 'image/png' ? 'png' : m[1] === 'image/webp' ? 'webp' : 'jpg');
-        const file = stkPhotoFolder_(sessionId).createFile(Utilities.newBlob(Utilities.base64Decode(m[2]), m[1], name));
-        try { file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e2) { /* นโยบายองค์กรห้ามแชร์ลิงก์ → เปิดได้เฉพาะคนที่มีสิทธิ์ */ }
-        file.setDescription(loc + ' · ครั้งที่ ' + round + ' · ' + by + ' · ' + at);
-        stkPhotoSheet_().appendRow([sessionId, loc, String(round), by, at, 'drive:' + file.getId()]);
-      } catch (e) {
-        photoErr = 'เก็บรูปใน Google Drive ไม่สำเร็จ: ' + ((e && e.message) || e);
-        if (ph.length < 49000) stkPhotoSheet_().appendRow([sessionId, loc, String(round), by, at, ph]);
-      }
-    });
-    return { round: round, rows: publicStkCnt_(readStkCnt_(sh, sessionId)), photoErr: photoErr };
+    SpreadsheetApp.flush();
   } finally {
     lock.releaseLock();
   }
+  let photoErr = '';
+  photos.forEach(function (p, i) {
+    try {
+      const name = sessionId + '_' + loc.replace(/^H9-/, '') + '_r' + round + '_' + (i + 1) + '_' + at.replace(/[-:T]/g, '') + '.' + (p.mime === 'image/png' ? 'png' : p.mime === 'image/webp' ? 'webp' : 'jpg');
+      const file = stkPhotoFolder_(sessionId).createFile(Utilities.newBlob(Utilities.base64Decode(p.b64), p.mime, name));
+      try { file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e2) { /* นโยบายองค์กรห้ามแชร์ลิงก์ → เปิดได้เฉพาะคนที่มีสิทธิ์ */ }
+      file.setDescription(loc + ' · ครั้งที่ ' + round + ' · ' + by + ' · ' + at);
+      stkPhotoSheet_().appendRow([sessionId, loc, String(round), by, at, 'drive:' + file.getId()]);
+    } catch (e) {
+      photoErr = 'เก็บรูปใน Google Drive ไม่สำเร็จ: ' + ((e && e.message) || e);
+      if (p.ph.length < 49000) stkPhotoSheet_().appendRow([sessionId, loc, String(round), by, at, p.ph]);
+    }
+  });
+  const res = { round: round, photoErr: photoErr };
+  if (!item.noRows) res.rows = publicStkCnt_(readStkCnt_(sh, sessionId)); // เครื่องรุ่นใหม่ไม่ต้องการ (โหลดผ่าน getStockSync แทน)
+  return res;
 }
 
 /** ลบผลนับที่บันทึกผิด (ลบแถวใน StockCounts + บันทึก Log) */

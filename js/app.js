@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261207-0928'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261208-1052'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -1115,22 +1115,48 @@ function exportCheck() {
 // ======================= เชื่อมต่อ Apps Script (Google Sheet) =======================
 // ส่ง POST แบบ text/plain (ไม่เกิด CORS preflight) → Apps Script ตอบ JSON { ok, data | error } (แบบเดียวกับ pda-location-scan)
 function apiUrl() { return store('h9pl_api_url') || (window.H9_CONFIG && window.H9_CONFIG.API_URL) || ''; }
+// เรียก API · คำสั่งอ่านลองใหม่ 1 ครั้งเมื่อเน็ตหลุด · เซิร์ฟเวอร์ยุ่ง (Lock timeout ตอนคนใช้พร้อมกันเยอะ) → รอแล้วลองใหม่ 2 ครั้ง
+var API_READ_RE = /^(get|list|find|ping|check)/;
+var API_BUSY_RE = /lock timeout|another process|หมดเวลาการล็อก|ล็อกไว้นาน|锁|too many simultaneous|Service invoked too many times/i;
 function api(action) {
-  var args = Array.prototype.slice.call(arguments, 1), url = apiUrl();
+  var args = Array.prototype.slice.call(arguments, 1);
+  var isRead = API_READ_RE.test(action);
+  function attempt(n) {
+    return apiOnce(action, args).catch(function (e) {
+      if (e.network && isRead && n === 0) return new Promise(function (ok) { setTimeout(ok, 1500); }).then(function () { return attempt(1); });
+      if (e.busy && n < 2) return new Promise(function (ok) { setTimeout(ok, 1500 + n * 2000 + Math.random() * 1500); }).then(function () { return attempt(n + 1); });
+      throw e;
+    });
+  }
+  return attempt(0);
+}
+function apiOnce(action, args) {
+  var url = apiUrl();
   if (!url) return Promise.reject(new Error('ยังไม่ได้ตั้งค่า Google Sheet'));
   var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  var timer = ctrl && setTimeout(function () { ctrl.abort(); }, 30000);
+  var timer = ctrl && setTimeout(function () { ctrl.abort(); }, 45000);
   return fetch(url + (url.indexOf('?') >= 0 ? '&' : '?') + '_r=' + Date.now(), {
     method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
     body: JSON.stringify({ action: action, args: args }), redirect: 'follow', cache: 'no-store',
     signal: ctrl ? ctrl.signal : undefined
   }).then(function (res) {
     return res.text().then(function (t) {
-      try { return JSON.parse(t); } catch (e) { throw new Error('เซิร์ฟเวอร์ตอบกลับผิดรูปแบบ (HTTP ' + res.status + ')'); }
+      try { return JSON.parse(t); } catch (e) {
+        var be = new Error('เซิร์ฟเวอร์ตอบกลับผิดรูปแบบ (HTTP ' + res.status + ')');
+        if (res.status === 429 || res.status >= 500) be.busy = true;
+        throw be;
+      }
     });
-  }, function () { var e = new Error('เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ตรวจสอบอินเทอร์เน็ต'); e.network = true; throw e; }).then(function (r) {
+  }, function (err) {
+    var e = new Error(err && err.name === 'AbortError' ? 'เซิร์ฟเวอร์ตอบช้าเกินไป (เกิน 45 วิ) ลองใหม่อีกครั้ง' : 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ตรวจสอบอินเทอร์เน็ต');
+    e.network = true; throw e;
+  }).then(function (r) {
     if (timer) clearTimeout(timer);
-    if (!r.ok) throw new Error(/auth|permission|权限/i.test(r.error || '') ? 'ระบบยังไม่ได้รับอนุญาต — ผู้ดูแลต้องเปิด Google Sheet → เมนู H9 Location → ตั้งค่าเริ่มต้น' : (r.error || 'เกิดข้อผิดพลาด'));
+    if (!r.ok) {
+      var msg = r.error || '';
+      if (API_BUSY_RE.test(msg)) { var b = new Error('เซิร์ฟเวอร์กำลังยุ่ง (มีคนใช้พร้อมกันหลายคน) ลองใหม่อีกครั้ง'); b.busy = true; throw b; }
+      throw new Error(/auth|permission|权限/i.test(msg) ? 'ระบบยังไม่ได้รับอนุญาต — ผู้ดูแลต้องเปิด Google Sheet → เมนู H9 Location → ตั้งค่าเริ่มต้น' : (msg || 'เกิดข้อผิดพลาด'));
+    }
     return r.data;
   }, function (e) { if (timer) clearTimeout(timer); throw e; });
 }
@@ -3299,7 +3325,8 @@ function syncStockCounts() {
   function next() {
     var op = STKQ.find(function (item) { return !item.sessionDeleted; });
     if (!op) return Promise.resolve();
-    return api('addStockCount', op.by, op.sid, op.item).then(function (res) {
+    var sendItem = STKS.noSync ? op.item : Object.assign({}, op.item, { noRows: 1 }); // รุ่นใหม่ไม่ต้องให้เซิร์ฟเวอร์ส่งผลนับทั้งหมดกลับมา
+    return api('addStockCount', op.by, op.sid, sendItem).then(function (res) {
       STKQ.splice(STKQ.indexOf(op), 1); jset('h9pl_stockq', STKQ);
       if (res && res.rows) setStkRows(op.sid, res.rows);
       if (res && res.photoErr) toast('⚠️ ' + res.photoErr, 5000);
@@ -3320,16 +3347,20 @@ function syncStockCounts() {
   STKS.busySid = sid;
   var queued = STKQ.length;
   var hadCache = store('h9pl_stkrows_' + sid) !== null;
-  STKS.busy = next().then(function () { return api('getStockCounts', sid); }).then(function (rows) {
+  STKS.busy = next().then(function () { return stkFetch(sid, queued !== STKQ.length); }).then(function (got) {
     STKS.busy = null;
     var before = JSON.stringify(stkRowsOf(sid)) + JSON.stringify(STKS.adopt[sid] || {});
-    setStkRows(sid, rows || []);
-    api('getStockAdopts', sid).then(function (a) { STKS.adopt[sid] = a || {}; jset('h9pl_stkadopt_' + sid, STKS.adopt[sid]); if (STK.sid === sid && S.tab === 'stock' && $('modal').classList.contains('hidden') && before !== JSON.stringify(stkRowsOf(sid)) + JSON.stringify(STKS.adopt[sid])) renderStock(); }, function () { /* เซิร์ฟเวอร์ยังเป็นรุ่นเก่า */ });
+    if (got && !got.same) {
+      setStkRows(sid, got.rows || []);
+      if (got.adopt) { STKS.adopt[sid] = got.adopt; jset('h9pl_stkadopt_' + sid, got.adopt); }
+    }
+    var changedNow = before !== JSON.stringify(stkRowsOf(sid)) + JSON.stringify(STKS.adopt[sid] || {});
+    STKS.idle = changedNow ? 0 : (STKS.idle || 0) + 1;
     if (STK.sid !== sid) return;
     var hadError = STKS.err;
     STKS.err = ''; STKS.at = Date.now();
     if (S.tab === 'stock' && $('modal').classList.contains('hidden') &&
-        (before !== JSON.stringify(stkRowsOf(sid)) + JSON.stringify(STKS.adopt[sid] || {}) ||
+        (changedNow ||
           (STKS.view === 'progress' && (!hadCache || hadError || queued !== STKQ.length)))) renderStock();
   }, function (e) {
     STKS.busy = null;
@@ -3347,9 +3378,45 @@ function syncStockCounts() {
   });
   return STKS.busy;
 }
+// ดึงข้อมูลผลนับ: รุ่นใหม่ใช้ getStockSync (ถามด้วยเลขเวอร์ชัน — ไม่มีอะไรเปลี่ยนเซิร์ฟเวอร์ตอบทันทีไม่ต้องอ่านชีท)
+// เซิร์ฟเวอร์รุ่นเก่า (ไม่รู้จักคำสั่ง) → กลับไปใช้ getStockCounts + getStockAdopts แบบเดิม
+function stkFetch(sid, force) {
+  if (!STKS.ver) STKS.ver = {};
+  if (STKS.noSync) return stkFetchOld(sid);
+  return api('getStockSync', sid, force ? '' : (STKS.ver[sid] || '')).then(function (d) {
+    if (!d) return null;
+    if (d.same) return { same: true };
+    if (d.sessions && d.sessions.length) {
+      var sb = JSON.stringify(STK_SESS);
+      if (sb !== JSON.stringify(d.sessions)) { setStockSessions(d.sessions); if (STK.sid !== sid) renderStockIfActive(); }
+    }
+    if (d.deleted) { STKS.ver[sid] = ''; throw new Error(STK_DELETED_MSG); }
+    STKS.ver[sid] = d.ver || '';
+    return d;
+  }, function (e) {
+    if (/ไม่รู้จักคำสั่ง/.test(e.message || '')) { STKS.noSync = true; return stkFetchOld(sid); }
+    throw e;
+  });
+}
+function stkFetchOld(sid) {
+  return api('getStockCounts', sid).then(function (rows) {
+    return api('getStockAdopts', sid).then(function (a) { return { rows: rows, adopt: a || {} }; }, function () { return { rows: rows }; });
+  });
+}
+// ความถี่: หน้าดูภาพรวม 6 วิ · หน้านับ 10 วิ · ไม่มีอะไรเปลี่ยนติดกันหลายรอบ → ค่อยๆ ห่างขึ้นถึง 30 วิ
+// (คน 60 คนพร้อมกัน → คำขอส่วนใหญ่ได้ {same:true} จากแคช ไม่กดดันชีท) · ทุก 60 วิบังคับโหลดเต็มเพื่อยืนยัน
+function stkSyncInterval() {
+  var base = STKS.view === 'progress' ? 6000 : 10000;
+  return Math.min(30000, base + Math.max(0, (STKS.idle || 0) - 2) * 3000);
+}
+STKS.lastTry = 0;
 setInterval(function () {
-  if (S.tab === 'stock' && !document.hidden && STK.sid && $('modal').classList.contains('hidden')) syncStockCounts().catch(function () {});
-}, 10000);
+  if (!(S.tab === 'stock' && !document.hidden && STK.sid && $('modal').classList.contains('hidden'))) return;
+  if (STKS.busy || Date.now() - STKS.lastTry < stkSyncInterval()) return;
+  STKS.lastTry = Date.now();
+  if (STKS.ver && Date.now() - (STKS.fullAt || 0) > 60000) { STKS.fullAt = Date.now(); STKS.ver[STK.sid] = ''; }
+  syncStockCounts().catch(function () {});
+}, 2500);
 
 // 📷 รูปประกอบการนับ (ต่อช่อง สูงสุด 3 รูป) — ย่อในเครื่องเป็น JPEG ไม่เกิน ~33 KB/รูป ก่อนส่งขึ้นชีท
 function stkPhotosOf(loc) { return STKS.photos && STKS.photos.loc === loc ? STKS.photos.list : []; }
