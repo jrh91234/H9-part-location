@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261208-1542'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261208-1557'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -294,12 +294,12 @@ function render() {
   $('appMenu').onclick = openMainMenu;
   $('appUser').onclick = openUserMenu;
   updateNet();
-  if (S.tab === 'search') renderSearch(); else if (S.tab === 'check') renderCheck(); else if (S.tab === 'settings') renderSettings(); else if (S.tab === 'kd') renderKd(); else if (S.tab === 'pick') renderPick(); else if (S.tab === 'dash') renderDash(); else if (S.tab === 'stock') renderStock(); else if (S.tab === 'refill') renderRefill(); else renderMap();
+  if (S.tab === 'search') renderSearch(); else if (S.tab === 'check') renderCheck(); else if (S.tab === 'settings') renderSettings(); else if (S.tab === 'kd') renderKd(); else if (S.tab === 'pick') renderPick(); else if (S.tab === 'dash') renderDash(); else if (S.tab === 'stock') renderStock(); else if (S.tab === 'refill') renderRefill(); else if (S.tab === 'board') renderBoard(); else renderMap();
 }
 // ☰ เมนูรวม (เมนูเริ่มเยอะ — แถบล่างเหลือที่ใช้บ่อย)
 function openMainMenu() {
   var items = [['search', '🔎', 'ค้นหา'], ['pick', '🧾', 'เบิกพาร์ท'], ['check', '✅', 'ไล่เช็ค'], ['map', '🗂', 'ผัง'],
-    ['stock', '📦', 'นับสต๊อก'], ['refill', '🚚', 'เติมพาร์ท (Warehouse)'], ['kd', '📊', 'Kingdee (ยอดคงคลัง)'], ['dash', '📈', 'Dashboard เวลาจัดพาร์ท'], ['settings', '⚙', 'ตั้งค่า (ใส่รหัส)'], ['qr', '🔗', 'QR ลิงก์เข้าแอป'], ['user', '👤', 'เปลี่ยนชื่อผู้ใช้ (' + userName() + ')']];
+    ['stock', '📦', 'นับสต๊อก'], ['board', '🚨', 'Dashboard เติมพาร์ท'], ['refill', '🚚', 'เติมพาร์ท (Warehouse)'], ['kd', '📊', 'Kingdee (ยอดคงคลัง)'], ['dash', '📈', 'Dashboard เวลาจัดพาร์ท'], ['settings', '⚙', 'ตั้งค่า (ใส่รหัส)'], ['qr', '🔗', 'QR ลิงก์เข้าแอป'], ['user', '👤', 'เปลี่ยนชื่อผู้ใช้ (' + userName() + ')']];
   openModal('<h3>☰ เมนู</h3>' + (window.I18N ? I18N.pickerHtml() : '') + '<div class="menu-list">' + items.map(function (m) {
     return '<button class="menu-it' + (S.tab === m[0] ? ' on' : '') + '" data-mm="' + m[0] + '"><span>' + m[1] + '</span>' + esc(m[2]) + '</button>';
   }).join('') + '</div><div class="small muted center">v' + esc(APP_VERSION) + '</div><div class="actions"><button class="btn" id="mmClose">ปิด</button></div>');
@@ -478,7 +478,8 @@ function setTab(t) {
   if (t === 'pick') { loadWh().then(function () { if (S.tab === 'pick') renderPick(); }, function () { if (S.tab === 'pick') renderPick(); }); loadWhImg().catch(function () {}); }
   if ((t === 'stock' || t === 'search') && (!KD_NAMES || !Object.keys(KD_NAMES).some(function (k) { return KD_NAMES[k][2]; }))) loadKd(true);   // หน่วยจาก Kingdee ยังไม่มีในเครื่อง → โหลดใหม่
   if (t === 'stock') loadWhImg().then(function (w) { if (w && w.changed && S.tab === 'stock') { w.changed = false; renderStockIfActive(); } }, function () {}); // รูป Part จาก WH (เหมือนหน้าค้นหา)
-  if (t === 'refill') loadRefill(true);
+  if (t === 'refill' || t === 'board') loadRefill(true);
+  if (t === 'board') { try { history.replaceState(null, '', location.pathname + location.search + '#board'); } catch (e) { /* */ } } else if (/#board/.test(location.hash)) { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* */ } }
   if (t === 'stock') { loadStockSessions().then(function () { if (S.tab === 'stock') renderStock(); }, function () {}); if (STK.sid) syncStockCounts().catch(function () {}); }
 }
 
@@ -3389,8 +3390,11 @@ function loadRefill(force) {
   });
   return RF.loading;
 }
-setInterval(function () { if (S.tab === 'refill' && !document.hidden) loadRefill(true); }, 120000);   // อัปเดตทุก 2 นาทีระหว่างเปิดหน้า
-function renderRefillIfActive() { if (S.tab === 'refill' && $('modal').classList.contains('hidden') && !(document.activeElement && document.activeElement.id === 'rfQ')) renderRefill(); }
+setInterval(function () { if ((S.tab === 'refill' || S.tab === 'board') && !document.hidden) loadRefill(true); }, 120000);   // อัปเดตทุก 2 นาทีระหว่างเปิดหน้า
+function renderRefillIfActive() {
+  if (S.tab === 'board') { if ($('modal').classList.contains('hidden')) renderBoard(); return; }
+  if (S.tab === 'refill' && $('modal').classList.contains('hidden') && !(document.activeElement && document.activeElement.id === 'rfQ')) renderRefill();
+}
 function rfTime(s) { var d = Date.parse(String(s || '').replace(' ', 'T') + (/[Z+]/.test(String(s)) ? '' : '+07:00')); return isNaN(d) ? 0 : d; }
 // รหัส Part ที่ใช้บนชั้นวาง H9 ของรายการ BOM (ตรงกับ part_code ที่บันทึกตอนเบิก)
 function bomItemCode(a) { var p = (a.locs && a.locs[0]) || a.parts[0]; return p ? p.code : ''; }
@@ -3511,6 +3515,108 @@ function renderRefill() {
     b.onclick = function () { var c = b.getAttribute('data-rf'); openRefillItem(rows.filter(function (r) { return r.code === c; })[0]); };
   });
 }
+// ======================= 🚨 Dashboard เติมพาร์ท (จอสำหรับ Warehouse · แจ้งเตือนเมื่อมี Part ต้องเติมใหม่) =======================
+// ลิงก์ตรง: ...index.html#board (ตั้งเป็นหน้าแรกของแท็บเล็ต/ทีวีที่ Warehouse ได้) · อัปเดตเองทุก 2 นาที
+var BD = { f: store('h9pl_bd_f') || 'need', sort: store('h9pl_bd_sort') || 'urgent', line: store('h9pl_bd_line') || 'all',
+  sound: store('h9pl_bd_sound') !== '0', seen: jget('h9pl_bd_seen') || null, fresh: {} };
+function bdAlarm(n) {
+  if (BD.sound) { beep(false); setTimeout(function () { beep(false); }, 600); setTimeout(function () { beep(false); }, 1200); }
+  toast('🚨 มี Part ต้องเติมเพิ่ม ' + n + ' รายการ', 5000);
+  try {
+    if (window.Notification && Notification.permission === 'granted') {
+      var t = '🚨 ต้องเติมพาร์ท ' + n + ' รายการใหม่', body = Object.keys(BD.fresh).slice(0, 5).join(', ');
+      if (navigator.serviceWorker && navigator.serviceWorker.ready) navigator.serviceWorker.ready.then(function (reg) { reg.showNotification(t, { body: body, tag: 'h9-refill', renotify: true }); }, function () { new Notification(t, { body: body }); });
+      else new Notification(t, { body: body });
+    }
+  } catch (e) { /* ไม่รองรับ */ }
+}
+// เทียบกับรอบก่อน: Part ที่เพิ่งเข้าสถานะต้องเติม/ไม่พอ → แจ้งเตือน (ครั้งแรกที่เปิดจอ = จำไว้เฉยๆ ไม่ดัง)
+function bdCheckNew(rows) {
+  if (!RF.data || RF.loading) return;
+  var now = {}; rows.forEach(function (r) { if (r.st !== 'ok') now[r.code] = r.st; });
+  if (BD.seen) {
+    var add = Object.keys(now).filter(function (c) { return !BD.seen[c] || (BD.seen[c] === 'plan' && now[c] === 'low'); });
+    add.forEach(function (c) { BD.fresh[c] = 1; });
+    if (add.length && BD.lastAlarmKey !== add.join(',')) { BD.lastAlarmKey = add.join(','); bdAlarm(add.length); }
+  }
+  BD.seen = now; jset('h9pl_bd_seen', now);
+}
+function bdCardHtml(r) {
+  var name = r.p ? r.p.name : extraName(r.code), cap = r.max != null ? r.max : r.min != null ? r.min * 2 : 0;
+  var pct = cap ? Math.max(0, Math.min(100, Math.round(r.onhand / cap * 100))) : null;
+  return '<div class="bd-card ' + r.st + (BD.fresh[r.code] ? ' fresh' : '') + '" data-bd="' + esc(r.code) + '">' +
+    '<div class="bd-ct">' + (r.locs.length ? r.locs.map(function (l) { return '<span class="bd-loc">' + esc(shortLoc(l)) + '</span>'; }).join('') : '<span class="bd-loc">–</span>') +
+      (BD.fresh[r.code] ? '<span class="bd-new">🆕 ใหม่</span>' : '') +
+      (r.fill ? '<span class="bd-fill">เติม <b>' + esc(fmtQ(r.fill)) + '</b><small>' + esc(r.unit) + '</small></span>' : '<span class="bd-ok">พอ</span>') + '</div>' +
+    '<div class="bd-cm">' + (r.p ? imgTag(partImgId(r.p), 120, 'bd-img') : '') + '<div><b>' + esc(r.code) + '</b><div class="small">' + esc(name) + '</div>' +
+      (r.p && r.p.line ? '<div class="small muted">Line ' + esc(r.p.line) + '</div>' : '') + '</div></div>' +
+    (pct != null ? '<div class="bd-bar"><i style="width:' + pct + '%"></i></div>' : '') +
+    '<div class="bd-nums"><span>คงเหลือ<b>' + esc(fmtQ(r.onhand)) + '</b></span><span>จอง<b>' + esc(fmtQ(r.resv)) + '</b></span>' +
+      '<span>คาดการณ์<b class="' + (r.proj < 0 ? 'neg' : '') + '">' + esc(fmtQ(r.proj)) + '</b></span><span>Min/Max<b>' + (r.min != null ? esc(fmtQ(r.min)) : '–') + '/' + (r.max != null ? esc(fmtQ(r.max)) : '–') + '</b></span></div>' +
+  '</div>';
+}
+// งานที่กำลังผลิต (สแกนภายใน 60 นาทีล่าสุด) — Part เหล่านี้กำลังถูกใช้
+function bdRunningHtml() {
+  if (!BC.jobs) return '';
+  var since = Date.now() - 3600000, byJob = {};
+  Object.keys(BC.jobs).forEach(function (k) {
+    var g = BC.jobs[k], last = g.ts[g.ts.length - 1]; if (!last || last < since) return;
+    var x = byJob[g.job] = byJob[g.job] || { job: g.job, model: g.model, made: 0, hr: 0, last: 0 };
+    x.made += g.ts.length; x.hr += bcCountSince(g.ts, since); x.last = Math.max(x.last, last);
+  });
+  var list = Object.keys(byJob).map(function (k) { return byJob[k]; }).sort(function (a, b) { return b.last - a.last; });
+  if (!list.length) return '<div class="bd-run small muted">ไม่มีงานที่สแกนใน 60 นาทีล่าสุด</div>';
+  var plan = {}; allJobs().forEach(function (j) { plan[j.no] = j.plan; });
+  return '<div class="bd-run"><b>▶️ กำลังผลิต</b>' + list.map(function (x) {
+    return '<span class="bd-job">' + esc(x.job || '-') + ' · ' + esc(x.model) + ' · <b>' + x.made + (plan[x.job] ? '/' + plan[x.job] : '') + '</b> · ' + x.hr + ' ตัว/ชม. · ล่าสุด ' + esc(fmtTime(x.last).slice(-5)) + '</span>';
+  }).join('') + '</div>';
+}
+function renderBoard() {
+  if (!RF.data && !RF.loading && !RF.err) setTimeout(function () { loadRefill(true); }, 0);
+  var all = refillRows();
+  bdCheckNew(all);
+  var lines = []; all.forEach(function (r) { var l = r.p && r.p.line; if (l && lines.indexOf(l) < 0) lines.push(l); }); lines.sort();
+  var rows = all.filter(function (r) { return BD.line === 'all' || (r.p && String(r.p.line) === String(BD.line)); });
+  var cnt = { low: 0, plan: 0, ok: 0 }; rows.forEach(function (r) { cnt[r.st]++; });
+  var list = rows.filter(function (r) { return BD.f === 'all' ? true : BD.f === 'low' ? r.st === 'low' : r.st !== 'ok'; });
+  if (BD.sort === 'urgent') list.sort(function (a, b) {
+    var sa = a.st === 'low' ? 0 : a.st === 'plan' ? 1 : 2, sb = b.st === 'low' ? 0 : b.st === 'plan' ? 1 : 2;
+    var ra = a.proj / Math.max(1, a.min || a.max || 1), rb = b.proj / Math.max(1, b.min || b.max || 1);
+    return sa - sb || ra - rb;
+  });
+  var fillTot = 0; rows.forEach(function (r) { if (r.fill) fillTot++; });
+  var kdLag = 0; rows.forEach(function (r) { if (r.kd != null && r.kd - r.onhand > 0) kdLag++; });
+  var notif = window.Notification ? Notification.permission : 'unsupported';
+  $('main').innerHTML = '<div class="bd">' +
+    '<div class="bd-head"><b>🚨 Dashboard เติมพาร์ท</b><span class="small muted">' + (RF.data ? 'อัปเดต ' + esc(fmtTime(RF.at)) : '') + (BC.at ? ' · ยอดผลิต ' + esc(fmtTime(BC.at)) : '') + (RF.loading ? ' · ⏳' : '') + '</span>' +
+      '<span class="bd-tools"><button class="btn sm" id="bdSound">' + (BD.sound ? '🔊' : '🔇') + '</button>' +
+      (notif === 'default' ? '<button class="btn sm" id="bdNotif">🔔 เปิดแจ้งเตือน</button>' : notif === 'denied' ? '<span class="small muted">🔕 แจ้งเตือนถูกปิดในเบราว์เซอร์</span>' : '') +
+      '<button class="btn sm" id="bdFull">⛶</button><button class="btn sm" id="bdRe">🔄</button></span></div>' +
+    (RF.err ? '<div class="msg warn small">' + esc(RF.err) + '</div>' : '') + (BC.err ? '<div class="msg warn small">' + esc(BC.err) + '</div>' : '') +
+    '<div class="bd-kpi">' +
+      '<button class="bd-k low' + (BD.f === 'low' ? ' on' : '') + '" data-bdf="low"><b>' + cnt.low + '</b>🔴 ต้องเติมตอนนี้</button>' +
+      '<button class="bd-k plan' + (BD.f === 'need' ? ' on' : '') + '" data-bdf="need"><b>' + (cnt.low + cnt.plan) + '</b>🟠 ต้องเติม + ไม่พอตามแผน</button>' +
+      '<button class="bd-k ok' + (BD.f === 'all' ? ' on' : '') + '" data-bdf="all"><b>' + rows.length + '</b>📦 ทั้งหมด (🟢 พอ ' + cnt.ok + ')</button>' +
+      '<div class="bd-k kd"><b>' + kdLag + '</b>Part ที่ Kingdee ยังไม่ตัด</div></div>' +
+    bdRunningHtml() +
+    '<div class="filters">' + ['all'].concat(lines).map(function (l) { return '<button class="fchip' + (String(BD.line) === String(l) ? ' active' : '') + '" data-bdl="' + esc(l) + '">' + (l === 'all' ? 'ทุก Line' : 'Line ' + esc(l)) + '</button>'; }).join('') +
+      '<button class="fchip" id="bdSort">↕ ' + (BD.sort === 'urgent' ? 'เรียง: ด่วนสุดก่อน' : 'เรียง: ตามทางเดิน') + '</button>' +
+      (Object.keys(BD.fresh).length ? '<button class="fchip" id="bdAck">✔ รับทราบ 🆕 ' + Object.keys(BD.fresh).length + '</button>' : '') + '</div>' +
+    (!RF.data ? '<div class="msg idle">' + (RF.loading ? '⏳ กำลังโหลด…' : 'ยังไม่มีข้อมูล') + '</div>' :
+      list.length ? '<div class="bd-grid">' + list.map(bdCardHtml).join('') + '</div>' : '<div class="msg ok bd-allok">🎉 ไม่มี Part ที่ต้องเติม</div>') +
+    '<div class="small muted center">แตะการ์ดเพื่อบันทึกการเติม / ตั้ง Min/Max · อัปเดตเองทุก 2 นาที · ลิงก์จอนี้: ' + esc(APP_URL) + '#board</div></div>';
+  Array.prototype.forEach.call(document.querySelectorAll('[data-bdf]'), function (b) { b.onclick = function () { BD.f = b.getAttribute('data-bdf'); store('h9pl_bd_f', BD.f); renderBoard(); }; });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-bdl]'), function (b) { b.onclick = function () { BD.line = b.getAttribute('data-bdl'); store('h9pl_bd_line', BD.line); renderBoard(); }; });
+  $('bdSort').onclick = function () { BD.sort = BD.sort === 'urgent' ? 'route' : 'urgent'; store('h9pl_bd_sort', BD.sort); renderBoard(); };
+  if ($('bdAck')) $('bdAck').onclick = function () { BD.fresh = {}; renderBoard(); };
+  $('bdSound').onclick = function () { BD.sound = !BD.sound; store('h9pl_bd_sound', BD.sound ? '1' : '0'); if (BD.sound) beep(true); renderBoard(); };
+  if ($('bdNotif')) $('bdNotif').onclick = function () { Notification.requestPermission().then(function () { renderBoard(); }); };
+  $('bdFull').onclick = function () { try { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen(); } catch (e) { /* */ } };
+  $('bdRe').onclick = function () { loadRefill(true); };
+  Array.prototype.forEach.call(document.querySelectorAll('[data-bd]'), function (b) {
+    b.onclick = function () { var c = b.getAttribute('data-bd'); delete BD.fresh[c]; openRefillItem(all.filter(function (r) { return r.code === c; })[0]); };
+  });
+}
 function openRefillItem(r) {
   if (!r) return;
   var y = window.scrollY;
@@ -3557,7 +3663,7 @@ function openRefillItem(r) {
     btn.disabled = true;
     api('addStockMove', userName(), { type: type, code: r.code, qty: n, loc: r.locs[0] || '', note: $('rfNote').value.trim() }).then(function (moves) {
       if (RF.data) RF.data.moves = moves; jset('h9pl_refill', { data: RF.data, at: RF.at });
-      closeModal(); renderRefill(); window.scrollTo(0, y); beep(true);
+      closeModal(); renderRefillIfActive(); window.scrollTo(0, y); beep(true);
       toast((type === 'adjust' ? '± ปรับยอด ' : '➕ เติม ') + r.code + ' ' + fmtQ(n) + ' ' + r.unit);
     }, function (e) { btn.disabled = false; $('rfMsg').innerHTML = '<div class="ck-res err"><div class="h">❌ บันทึกไม่ได้: ' + esc(e.network ? 'ไม่มีเน็ต' : e.message) + '</div></div>'; });
   };
@@ -3567,7 +3673,7 @@ function openRefillItem(r) {
     btn.disabled = true;
     api('setMinMax', userName(), r.code, mn, mx).then(function (mm) {
       if (RF.data) RF.data.minmax = mm; jset('h9pl_refill', { data: RF.data, at: RF.at });
-      closeModal(); renderRefill(); window.scrollTo(0, y); toast('⚙ ตั้ง Min/Max ' + r.code + ' แล้ว');
+      closeModal(); renderRefillIfActive(); window.scrollTo(0, y); toast('⚙ ตั้ง Min/Max ' + r.code + ' แล้ว');
     }, function (e) { btn.disabled = false; $('rfMsg').innerHTML = '<div class="ck-res err"><div class="h">❌ บันทึกไม่ได้: ' + esc(e.network ? 'ไม่มีเน็ต' : e.message) + '</div></div>'; });
   };
 }
@@ -4831,11 +4937,13 @@ var hq = decodeURIComponent((location.hash.match(/[#&]q=([^&]*)/) || [])[1] || '
 var lastView = null;
 try { lastView = JSON.parse(sessionStorage.getItem('h9pl_view') || 'null'); } catch (e) { lastView = null; }
 if (lastView && lastView.stk) STKS.view = lastView.stk;
-if (!hq && lastView && lastView.tab && lastView.tab !== 'search' && !/[?&]tv=1/.test(location.search)) setTab(lastView.tab); else render();
+if (/#board/.test(location.hash)) setTab('board');
+else if (!hq && lastView && lastView.tab && lastView.tab !== 'search' && !/[?&]tv=1/.test(location.search)) setTab(lastView.tab); else render();
 if (hq) handleScan(hq, 'link');
 window.addEventListener('hashchange', function () {
   var q = (location.hash.match(/[#&]q=([^&]*)/) || [])[1];
   if (q) { closeModal(); handleScan(decodeURIComponent(q), 'link'); }
+  else if (/#board/.test(location.hash) && S.tab !== 'board') { closeModal(); setTab('board'); }
 });
 document.addEventListener('visibilitychange', function () { if (!document.hidden) { checkUpdate(); syncAssignments().catch(function () {}); } });
 syncAssignments(true).catch(function () { /* ออฟไลน์ → ใช้ข้อมูลที่เก็บในเครื่อง */ });
