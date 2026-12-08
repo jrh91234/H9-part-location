@@ -1082,7 +1082,21 @@ function getRefillData() {
   });
   const mm = readMinMax_();
   Object.keys(mm).forEach(function (c) { delete mm[c].row; });
-  return { stock: stock, picks: picks, moves: readMoves_(), minmax: mm, at: now_() };
+  return { stock: stock, picks: picks, moves: readMoves_(), minmax: mm, packs: readPacks_(), at: now_() };
+}
+/** Packing ล่าสุดต่อ Part จากการนับสต๊อก (ชิ้น/กล่อง หรือ ชิ้น/ถุง) → { code: { per, at, loc } } ใช้ปัดยอดเติมให้เต็มแพ็ค */
+function readPacks_() {
+  const sh = stkCntSheet_(), n = sh.getLastRow() - 1, out = {};
+  if (n <= 0) return out;
+  sh.getRange(2, 1, n, 12).getValues().forEach(function (r) {
+    const code = String(r[3]).trim().toUpperCase(); if (!code) return;
+    let per = Number(r[7]) || 0;
+    if (!per) { const c = parseCalc_(r[9]); per = c ? Number(c.per) || 0 : 0; }
+    if (!(per > 0)) return;
+    const at = ts_(r[11]);
+    if (!out[code] || at >= out[code].at) out[code] = { per: per, at: at, loc: String(r[1]).trim() };
+  });
+  return out;
 }
 /** Warehouse เติมของ (refill, qty บวก) หรือปรับยอด (adjust, บวก/ลบ) */
 function addStockMove(by, m) {
