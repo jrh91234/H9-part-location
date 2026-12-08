@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261208-1419'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261208-1528'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -2097,10 +2097,31 @@ function revertChange(loc, by) {
 
 // ======================= 📊 ยอด Kingdee (ดูอย่างเดียว) =======================
 // แหล่งเดียวกับแอป PDA Location Scan: OnHand-Inventory-Planner (ระบบดึงจาก Kingdee ทุก 10 นาที)
-// Kingdee ไม่มีช่อง H9 (H9-Lx-xx) → แสดงยอดคงคลังของแต่ละ Part แยกตามคลัง / ช่องคลัง / Lot แทนการเทียบทีละช่อง
-// เก็บเฉพาะแถวของรหัสที่มีในแอปนี้ (ไม่กี่ร้อย KB) ไว้ในเครื่อง → ดูได้ตอนออฟไลน์ (ยอด ณ เวลาที่โหลดล่าสุด)
+// ช่องคลัง (storage) ใน Kingdee ตั้งตามช่องจริงของชั้นวาง H9 แต่ไม่มีคำว่า H9- ข้างหน้า: L1-08 = H9-L1-08 → เทียบรายช่องได้
+// เก็บแถวของรหัสที่มีในแอปนี้ + แถวที่อยู่ช่อง L (แม้รหัสไม่ตรงผัง) ไว้ในเครื่อง → ดูได้ตอนออฟไลน์ (ยอด ณ เวลาที่โหลดล่าสุด)
 var KD_URL = 'https://somrudeebanthao09.github.io/OnHand-Inventory-Planner/OnHandSeed.js';
 var KD_H9_WH = 'H9 Assembly-Workshop Warehouse';
+var KD_H9_WHS = [KD_H9_WH, 'H9组装-线边库'];   // คลังของ H9 ใน Kingdee (ชื่ออังกฤษ / จีน)
+// ช่องคลัง Kingdee → Location ในแอป (L1-8 / L1-08 / H9-L1-08 → H9-L1-08) · ไม่ใช่ช่อง H9 → ''
+function kdLoc(storage) {
+  var m = String(storage || '').trim().toUpperCase().match(/^(?:H9-?)?L(\d+)-(\d+)$/);
+  return m ? 'H9-L' + (+m[1]) + '-' + ('0' + (+m[2])).slice(-2) : '';
+}
+function kdIsH9(r) { return KD_H9_WHS.indexOf(r[3]) >= 0 || !!kdLoc(r[4]); }
+// ยอดใช้ได้ใน Kingdee ที่ช่องนี้ (ถ้าให้ code = เฉพาะ Part นั้น)
+function kdLocQty(loc, code) {
+  var t = 0, L = KD.locRows && KD.locRows[loc];
+  (L || []).forEach(function (r) { if ((!code || r[6] === code) && kdUsable(r)) t += Number(r[1]) || 0; });
+  return KD.snap ? t : '';
+}
+// แถว Kingdee ทั้งหมดแยกตามช่อง (คำนวณใหม่เมื่อโหลดยอด) · แถว: [lot, qty, unit, warehouse, storage, status, code]
+function kdIndexLocs() {
+  var L = {};
+  Object.keys(KD.rows || {}).forEach(function (c) {
+    KD.rows[c].forEach(function (r) { var l = kdLoc(r[4]); if (l) (L[l] = L[l] || []).push(r.concat([c])); });
+  });
+  KD.locRows = L;
+}
 var KD_CHECK_MS = 60000;
 var KD = (function () {
   try { var d = JSON.parse(localStorage.getItem('h9pl_kd') || 'null'); if (d && d.rows) return d; } catch (e) { /* ไม่มี/เสีย */ }
@@ -2113,13 +2134,13 @@ function normUnit(u) { u = String(u || '').trim().toUpperCase().replace(/\.$/, '
 function partUnit(p) { var n = p && KD_NAMES && KD_NAMES[p.code]; return n && n[2] ? normUnit(n[2]) : ''; }
 function unitLbl(u) { return u ? (UNIT_TH[u] ? UNIT_TH[u] + ' (' + u + ')' : u) : ''; }
 var KD_NAMES = (function () { try { return JSON.parse(localStorage.getItem('h9pl_kdnames') || 'null'); } catch (e) { return null; } })();
-KD.loading = false; KD.err = ''; KD.checkedAt = 0; KD.checking = false;
+KD.loading = false; KD.err = ''; KD.checkedAt = 0; KD.checking = false; kdIndexLocs();
 // แถว: [lot, qty, unit, warehouse, storage, status]
 function kdSave() { store('h9pl_kd', JSON.stringify({ rows: KD.rows, snap: KD.snap, lastMod: KD.lastMod })); }
 function kdUsable(r) { return r[5] === 'Available' && !/defective|scrap/i.test(r[3]); }
 function kdShortWh(w) {
   return String(w || '').replace(/ Warehouse$/i, '').replace('Semi-finished Product', 'Semi-FG').replace('Customer Supplied Material', 'Customer Supplied')
-    .replace('H9 Assembly-Workshop', 'H9 Workshop').replace('Purchased parts', 'Purchased');
+    .replace('H9 Assembly-Workshop', 'H9 Workshop').replace('H9组装-线边库', 'H9 Line-side (线边库)').replace('Purchased parts', 'Purchased');
 }
 function kdFmt(n) { n = Number(n) || 0; return n % 1 ? n.toLocaleString(undefined, { maximumFractionDigits: 2 }) : n.toLocaleString(); }
 // สรุปของ 1 รหัส: h9 = ยอดใช้ได้ในคลัง H9 Workshop · other = ยอดใช้ได้คลังอื่น · bad = ชำรุด/เศษ
@@ -2127,7 +2148,7 @@ function kdSum(code) {
   var rows = KD.rows[code] || [], s = { h9: 0, other: 0, bad: 0, unit: '', n: rows.length };
   rows.forEach(function (r) {
     s.unit = s.unit || r[2];
-    if (!kdUsable(r)) s.bad += r[1]; else if (r[3] === KD_H9_WH) s.h9 += r[1]; else s.other += r[1];
+    if (!kdUsable(r)) s.bad += r[1]; else if (kdIsH9(r)) s.h9 += r[1]; else s.other += r[1];
   });
   return s;
 }
@@ -2149,11 +2170,11 @@ function loadKd(force) {
     (d.inventory || []).forEach(function (r) {
       var code = String(r.partCode || r.materialCode || '').trim().toUpperCase();
       if (code && !names[code]) names[code] = [String(r.partName || r.materialName || ''), String(r.specification || ''), String(r.unit || '').trim()];
-      if (!byCode[code]) return;
+      if (!byCode[code] && !kdLoc(r.storage)) return;
       var q = Number(r.onHandQty != null ? r.onHandQty : r.onHand); if (!q) return;
       (rows[code] = rows[code] || []).push([String(r.lotNumber || '').trim(), q, String(r.unit || ''), String(r.warehouse || ''), String(r.storage || '').trim(), String(r.status || '')]);
     });
-    KD.rows = rows; KD.snap = d.snapshotAt || ''; KD.loading = false; KD.checkedAt = Date.now();
+    KD.rows = rows; KD.snap = d.snapshotAt || ''; KD.loading = false; KD.checkedAt = Date.now(); kdIndexLocs();
     KD_NAMES = names; store('h9pl_kdnames', JSON.stringify(names));
     kdSave(); kdRefresh();
   }).catch(function (e) {
@@ -2189,17 +2210,27 @@ function kdDetailInner(p) {
   if (!p) return '';
   if (!KD.snap) return '<div class="small muted">' + (KD.loading ? '⏳ กำลังดึงยอด Kingdee…' : KD.err ? esc(KD.err) : 'ยังไม่มียอด Kingdee') + '</div>';
   var rows = (KD.rows[p.code] || []).slice().sort(function (a, b) {
-    return (b[3] === KD_H9_WH) - (a[3] === KD_H9_WH) || kdUsable(b) - kdUsable(a) || a[3].localeCompare(b[3]) || a[4].localeCompare(b[4]);
+    return (kdLoc(b[4]) === p.loc) - (kdLoc(a[4]) === p.loc) || kdIsH9(b) - kdIsH9(a) || kdUsable(b) - kdUsable(a) || a[3].localeCompare(b[3]) || a[4].localeCompare(b[4]);
   });
   var s = kdSum(p.code);
+  // เทียบช่อง: Kingdee เก็บ Part นี้ไว้ช่องไหน vs ผัง · ช่องนี้ใน Kingdee มี Part อื่นหรือไม่
+  var here = p.loc ? kdLocQty(p.loc, p.code) : '', kdLocs = {};
+  rows.forEach(function (r) { var l = kdLoc(r[4]); if (l && kdUsable(r)) kdLocs[l] = (kdLocs[l] || 0) + r[1]; });
+  var elsewhere = Object.keys(kdLocs).filter(function (l) { return l !== p.loc; });
+  var others = p.loc ? (KD.locRows && KD.locRows[p.loc] || []).filter(function (r) { return r[6] !== p.code && kdUsable(r); }) : [];
+  var cmp = p.loc ? '<div class="kd-cmp">' +
+      (kdLocs[p.loc] ? '✅ Kingdee ช่อง <b>' + esc(shortLoc(p.loc)) + '</b> มี <b>' + kdFmt(here) + '</b> ' + esc(s.unit) : '⚠️ Kingdee ไม่มี Part นี้ในช่อง <b>' + esc(shortLoc(p.loc)) + '</b>') +
+      (elsewhere.length ? '<div>⚠️ Kingdee เก็บไว้ช่องอื่น: ' + elsewhere.map(function (l) { return '<b>' + esc(shortLoc(l)) + '</b> ' + kdFmt(kdLocs[l]); }).join(' · ') + '</div>' : '') +
+      (others.length ? '<div>⚠️ ช่องนี้ใน Kingdee มี Part อื่น: ' + others.map(function (r) { return '<b>' + esc(r[6]) + '</b> ' + kdFmt(r[1]); }).join(' · ') + '</div>' : '') +
+    '</div>' : '';
   var head = '<div class="kd-h">📊 ยอด Kingdee <span class="muted small">ณ ' + esc(kdWhen(KD.snap)) + '</span></div>';
-  if (!rows.length) return head + '<div class="small muted">ไม่มียอดคงคลังใน Kingdee</div>';
-  return head +
+  if (!rows.length) return head + cmp + '<div class="small muted">ไม่มียอดคงคลังใน Kingdee</div>';
+  return head + cmp +
     '<div class="kd-sum"><span class="h9">H9 Workshop <b>' + kdFmt(s.h9) + '</b></span><span>คลังอื่น <b>' + kdFmt(s.other) + '</b></span>' +
       (s.bad ? '<span class="bad">ชำรุด/เศษ <b>' + kdFmt(s.bad) + '</b></span>' : '') + '<span class="muted">' + esc(s.unit) + '</span></div>' +
     '<table class="kd-t"><thead><tr><th>คลัง</th><th>ที่เก็บ</th><th>Lot</th><th>จำนวน</th></tr></thead><tbody>' +
     rows.map(function (r) {
-      var cls = r[3] === KD_H9_WH ? 'h9' : kdUsable(r) ? '' : 'bad';
+      var cls = (kdLoc(r[4]) && kdLoc(r[4]) === p.loc ? 'here ' : '') + (kdIsH9(r) ? 'h9' : kdUsable(r) ? '' : 'bad');
       return '<tr class="' + cls + '"><td>' + esc(kdShortWh(r[3])) + (r[5] !== 'Available' ? ' <span class="tag warn">' + esc(r[5]) + '</span>' : '') + '</td>' +
         '<td>' + esc(r[4] || '-') + '</td><td>' + esc(r[0] || '-') + '</td><td class="n">' + kdFmt(r[1]) + '</td></tr>';
     }).join('') + '</tbody></table>';
@@ -3558,7 +3589,7 @@ function stkSplitCalc(calc) {
 }
 function kdH9Qty(code) {
   var rows = KD && KD.rows && KD.rows[code]; if (!rows) return '';
-  var t = 0; rows.forEach(function (r) { if (r[3] === KD_H9_WH && kdUsable(r)) t += Number(r[1]) || 0; }); return t;
+  var t = 0; rows.forEach(function (r) { if (kdIsH9(r) && kdUsable(r)) t += Number(r[1]) || 0; }); return t;
 }
 // ลิงก์รูปใน Google Drive ของทุกช่องที่มีรูป → { 'loc|round': [{ fileId, inSheet }] } (ถามทีละช่อง ครั้งละ 6 ช่อง)
 function stkPhotoLinks() {
@@ -3595,17 +3626,17 @@ function exportStockXlsx(links) {
     rW.push(10, 8, 12, 7, 14, 12);
   }
   var s1 = [['Location', 'ชั้น', 'ช่อง', 'ล็อก', 'รหัส Part', 'Specification', 'ชื่อ', 'Line', 'สถานะ', 'ยอดนับ (ล่าสุด)', 'หน่วย', 'จำนวนครั้งที่นับ'].concat(rCols).concat(['คนนับล่าสุด', 'เวลานับล่าสุด'])
-    .concat(haveKd ? ['ยอด Kingdee (H9) ณ ' + kdWhen(KD.snap), 'ส่วนต่าง (นับ − Kingdee)'] : []).concat(['หมายเหตุ', 'มีรูป']).concat(RN.map(function (n) { return 'รูปครั้งที่ ' + n; }))];
+    .concat(haveKd ? ['ยอด Kingdee ช่องนี้ ณ ' + kdWhen(KD.snap), 'ส่วนต่าง (นับ − Kingdee ช่องนี้)', 'ยอด Kingdee H9 ทั้งหมดของ Part'] : []).concat(['หมายเหตุ', 'มีรูป']).concat(RN.map(function (n) { return 'รูปครั้งที่ ' + n; }))];
   ALL_LOCS.forEach(function (l) {
     var m = l.match(/L(\d+)-(\d+)/), lv = +m[1], col = +m[2], p = byLoc[l], info = map[l] || { rounds: [], status: 'none' }, la = info.latest;
-    var code = (la && la.code) || (p ? p.code : ''), kq = haveKd && code ? kdH9Qty(code) : '';
+    var code = (la && la.code) || (p ? p.code : ''), kq = haveKd && code ? kdLocQty(l, code) : '', kh = haveKd && code ? kdH9Qty(code) : '';
     s1.push([l, lv, col, bayOf(col), code, p ? p.spec || '' : '', p ? p.name : '', p ? 'Line ' + p.line : '', info.adopted ? '📌 แอดมินตัดสิน (ยึดครั้งที่ ' + info.adopted[0] + ')' : stLbl[info.status] || info.status,
       la ? Number(la.qty) : '', partUnit(p) || '', info.rounds.length].concat([].concat.apply([], RN.map(function (_, k) {
         var r = info.rounds[k]; if (!r) return ['', '', '', '', '', ''];
         var c = stkSplitCalc(r.calc); return [Number(r.qty), c.boxes, c.per, c.rem, r.calc || '', r.by || ''];
       })))
       .concat([la ? la.by : '', la ? String(la.at).replace('T', ' ').slice(0, 16) : ''])
-      .concat(haveKd ? [kq, la && kq !== '' ? Number(la.qty) - kq : ''] : [])
+      .concat(haveKd ? [kq, la && kq !== '' ? Number(la.qty) - kq : '', kh] : [])
       .concat([[la ? la.note || '' : '', info.adopted ? 'ยอดนี้อ้างอิงจากการตัดสินใจของแอดมิน: ยึดครั้งที่ ' + info.adopted[0] + ' · ตัดสินใจโดย ' + (info.adopted[1] || '-') + (info.adopted[2] ? ' · ' + String(info.adopted[2]).replace('T', ' ').slice(0, 16) : '') : ''].filter(String).join(' | '), info.rounds.some(function (r) { return r.photo; }) ? 'มี' : ''])
       .concat(RN.map(function (_, k) { // ลิงก์รูปแยกตามครั้งที่นับ (ครั้งที่ 1, 2, ...)
         var r = info.rounds[k], ps = r && links[l + '|' + r.round];
@@ -3620,7 +3651,7 @@ function exportStockXlsx(links) {
   var s3 = [['หัวข้อ', 'ค่า'], ['รอบนับ', sess.title + ' (' + sess.id + ')'], ['สถานะรอบ', sess.status === 'closed' ? 'ปิดแล้ว' : 'เปิดอยู่'], ['ช่องทั้งหมด', ALL_LOCS.length],
     ['นับแล้ว', st.done], ['ยืนยันแล้ว (ตรงกัน)', st.ok], ['นับ 1 ครั้ง', st.one], ['ยอดไม่ตรงกัน', st.diff], ['ยังไม่นับ', st.none]]
     .concat(Object.keys(people).map(function (k) { return ['จำนวนครั้งที่นับ · ' + k, people[k]]; }))
-    .concat([['Export เมื่อ', nowLocal().replace('T', ' ').slice(0, 16)], ['Export โดย', userName()], ['ยอด Kingdee', haveKd ? 'ณ ' + (KD.snap || '-') + ' (คลัง ' + KD_H9_WH + ')' : 'ไม่ได้โหลด']]);
+    .concat([['Export เมื่อ', nowLocal().replace('T', ' ').slice(0, 16)], ['Export โดย', userName()], ['ยอด Kingdee', haveKd ? 'ณ ' + (KD.snap || '-') + ' (ช่องคลัง Kingdee = Location ไม่มี H9- · คลัง ' + KD_H9_WHS.join(' / ') + ')' : 'ไม่ได้โหลด']]);
   downloadBlob('H9-stockcount-' + sess.id + '-' + nowLocal().slice(0, 10) + '.xlsx', xlsxBlob([
     { name: 'รายช่อง', rows: s1, widths: [12, 6, 6, 6, 14, 16, 30, 8, 22, 12, 7, 10].concat(rW).concat([12, 16]).concat(haveKd ? [14, 14] : []).concat([20, 7]).concat(RN.map(function () { return 18; })) },
     { name: 'ทุกครั้งที่นับ', rows: s2, widths: [12, 8, 14, 16, 10, 7, 8, 12, 8, 14, 12, 16, 20, 8, 10, 10, 10, 9] },

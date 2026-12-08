@@ -668,3 +668,7 @@ body.tv-on { overflow: hidden; }
 .rf-seg { margin-top: 10px; }
 .rf-mm { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .rf-mm input { width: 90px; padding: 6px; font-size: 16px; border: 1px solid var(--line); border-radius: 8px; }
+
+/* เทียบช่อง Kingdee ↔ ผัง */
+.kd-cmp { margin: 4px 0 6px; padding: 6px 8px; border-radius: 8px; background: #f3f6fb; font-size: 13px; }
+.kd-t tr.here td { font-weight: 700; background: #e6f4ea; }
