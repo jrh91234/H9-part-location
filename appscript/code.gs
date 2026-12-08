@@ -31,6 +31,8 @@ const STK_MOVE_SHEET = 'StockMoves'; // การเคลื่อนไหว�
 const STK_MOVE_HEADERS = ['at', 'type', 'part_code', 'qty', 'location', 'by', 'note'];
 const MINMAX_SHEET = 'StockMinMax'; // จุดสั่งเติม Min / Max ต่อ Part
 const MINMAX_HEADERS = ['part_code', 'min', 'max', 'updated_by', 'updated_at'];
+const PACK_SHEET = 'StockPacks';   // แก้ Packing เอง (ชิ้น/กล่อง หรือ ชิ้น/ถุง) — ใหม่กว่าการนับ = ใช้ค่านี้
+const PACK_HEADERS = ['part_code', 'per_pack', 'updated_by', 'updated_at'];
 const TZ = 'Asia/Bangkok';
 const DEFAULT_PIN = '1234'; // เปลี่ยนได้ที่ Project Settings → Script Properties → ADMIN_PIN
 const LOC_RE = /^H9-L\d+-\d{2}$/;
@@ -44,7 +46,7 @@ const API_ACTIONS = { ping: ping, checkPin: checkPin, renameStockCounter: rename
   getPickStats: getPickStats, getPickDetail: getPickDetail, getPickJobs: getPickJobs, createPickJob: createPickJob, closePickJob: closePickJob,
   getStockSessions: getStockSessions, createStockSession: createStockSession, closeStockSession: closeStockSession, reopenStockSession: reopenStockSession,
   deleteStockSession: deleteStockSession, getStockCounts: getStockCounts, getStockPhoto: getStockPhoto, getStockPhotoLinks: getStockPhotoLinks, checkDrive: checkDrive, addStockCount: addStockCount, deleteStockCount: deleteStockCount, getStockAdopts: getStockAdopts, setStockAdopt: setStockAdopt, getStockSync: getStockSync, getLocStock: getLocStock, transferStockToMap: transferStockToMap,
-  getRefillData: getRefillData, addStockMove: addStockMove, setMinMax: setMinMax };
+  getRefillData: getRefillData, addStockMove: addStockMove, setMinMax: setMinMax, setPack: setPack };
 // คำสั่งอ่านอย่างเดียว — คำสั่งอื่นที่สำเร็จจะเพิ่มเลขเวอร์ชันข้อมูล (เครื่องอื่นรู้ว่าต้องโหลดใหม่ โดยไม่ต้องอ่านชีททุกครั้ง)
 const READ_ACTION_RE = /^(get|list|find|ping|check)/;
 
@@ -1094,9 +1096,33 @@ function readPacks_() {
     if (!per) { const c = parseCalc_(r[9]); per = c ? Number(c.per) || 0 : 0; }
     if (!(per > 0)) return;
     const at = ts_(r[11]);
-    if (!out[code] || at >= out[code].at) out[code] = { per: per, at: at, loc: String(r[1]).trim() };
+    if (!out[code] || at >= out[code].at) out[code] = { per: per, at: at, loc: String(r[1]).trim(), src: 'count' };
+  });
+  const man = readPackEdits_();
+  Object.keys(man).forEach(function (c) { if (!out[c] || man[c].at >= out[c].at) out[c] = { per: man[c].per, at: man[c].at, by: man[c].by, src: 'edit' }; });
+  return out;
+}
+function readPackEdits_() {
+  const sh = sheetWith_(PACK_SHEET, PACK_HEADERS), n = sh.getLastRow() - 1, out = {};
+  if (n <= 0) return out;
+  sh.getRange(2, 1, n, PACK_HEADERS.length).getValues().forEach(function (r, i) {
+    const c = String(r[0]).trim().toUpperCase(), per = Number(r[1]) || 0;
+    if (c && per > 0) out[c] = { per: per, by: String(r[2] || ''), at: ts_(r[3]), row: i + 2 };
   });
   return out;
+}
+/** แก้ Packing ของ Part (ใส่ผิดตอนนับ) → คืน packs ทั้งหมด */
+function setPack(by, code, per) {
+  by = cleanBy_(by); code = cleanId_(code, 40).toUpperCase(); per = Number(per);
+  if (!code) throw new Error('ไม่มีรหัส Part');
+  if (!isFinite(per) || per <= 0) throw new Error('Packing ต้องมากกว่า 0');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const sh = sheetWith_(PACK_SHEET, PACK_HEADERS), cur = readPackEdits_()[code], row = [code, per, by, now_()];
+    if (cur) sh.getRange(cur.row, 1, 1, PACK_HEADERS.length).setValues([row]); else sh.appendRow(row);
+    return readPacks_();
+  } finally { lock.releaseLock(); }
 }
 /** Warehouse เติมของ (refill, qty บวก) หรือปรับยอด (adjust, บวก/ลบ) */
 function addStockMove(by, m) {
