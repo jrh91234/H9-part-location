@@ -653,3 +653,18 @@ body.tv-on { overflow: hidden; }
 .pk-xnote { display: inline-block; margin-top: 3px; padding: 1px 8px; border-radius: 999px; background: #ffe2b8; color: #8a4b00; font-size: 12px; font-weight: 700; }
 .pk-xhd span { color: #c26b00; font-weight: 700; }
 .pkx-sel { display: flex; gap: 10px; align-items: center; margin: 8px 0; padding: 8px; border: 1px solid var(--line); border-radius: 10px; }
+
+/* 🚚 เติมพาร์ท (Warehouse) */
+.rf-row { margin: 8px 0; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: #fff; cursor: pointer; }
+.rf-row.low { border-color: var(--red); background: #fdeeee; }
+.rf-row.plan { border-color: #f0b35c; background: #fff4e5; }
+.rf-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.rf-st { font-size: 13px; font-weight: 700; }
+.rf-fill { margin-left: auto; font-size: 20px; font-weight: 800; color: var(--red); }
+.rf-fill small { font-size: 12px; font-weight: 400; color: var(--muted); }
+.rf-mid { display: flex; gap: 10px; align-items: center; margin-top: 4px; }
+.rf-nums { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 13px; margin: 4px 0; }
+.rf-nums .neg { color: var(--red); }
+.rf-seg { margin-top: 10px; }
+.rf-mm { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.rf-mm input { width: 90px; padding: 6px; font-size: 16px; border: 1px solid var(--line); border-radius: 8px; }
