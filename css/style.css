@@ -699,6 +699,9 @@ body.tv-on { overflow: hidden; }
 .bd-fill { margin-left: auto; font-size: 14px; color: var(--red); }
 .bd-fill b { font-size: 28px; margin: 0 2px; }
 .bd-fill small { color: var(--muted); }
+.bd-fill .bd-pk { display: block; text-align: right; font-style: normal; font-size: 13px; font-weight: 600; color: #8a5a00; }
+.bdtv .bd-fill .bd-pk { font-size: clamp(14px, 1.2vw, 24px); }
+.rf-pkinfo { margin: 6px 0; padding: 6px 8px; background: #fff7e6; border-radius: 8px; }
 .bd-ok { margin-left: auto; color: var(--green); font-weight: 700; }
 .bd-cm { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
 .bd-img { width: 54px; height: 54px; object-fit: cover; border-radius: 8px; }

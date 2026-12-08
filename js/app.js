@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261208-1632'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261208-1640'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3464,18 +3464,23 @@ function refillRows() {
     r.min = mm.min != null ? mm.min : null; r.max = mm.max != null ? mm.max : null;
     r.st = r.min != null && r.onhand <= r.min ? 'low' : (r.min != null ? r.proj < r.min : r.proj < 0) ? 'plan' : 'ok';
     var target = r.max != null ? r.max : r.min != null ? r.min : 0;
-    r.fill = r.st === 'ok' ? 0 : Math.max(0, Math.ceil(target - r.proj));
+    r.need = r.st === 'ok' ? 0 : Math.max(0, Math.ceil(target - r.proj));   // ขาดจริง
+    var pk = (D.packs || {})[c]; r.pack = pk && pk.per > 0 ? pk.per : 0;
+    r.packs = r.pack && r.need ? Math.ceil(r.need / r.pack) : 0;             // ปัดขึ้นให้เต็มกล่อง/ถุง
+    r.fill = r.packs ? r3(r.packs * r.pack) : r.need;
     r.unit = r.unit || (r.p ? partUnit(r.p) : '');
     r.kd = KD.snap ? r.locs.reduce(function (t, l) { var q = kdLocQty(l, c); return t + (q === '' ? 0 : q); }, 0) : null;
     return r;
   }).sort(function (a, b) { return (a.p && b.p ? locOrder(a.p, b.p) : a.p ? -1 : b.p ? 1 : 0) || (a.code < b.code ? -1 : 1); });
 }
+// "= 3 แพ็ค × 50" ใต้ยอดเติม (มี Packing จากการนับสต๊อก)
+function rfPackTxt(r) { return r.packs ? r.packs + ' แพ็ค × ' + fmtQ(r.pack) : ''; }
 function refillRowHtml(r) {
   var name = r.p ? r.p.name : extraName(r.code), stl = { low: '🔴 ต้องเติม', plan: '🟠 ไม่พอตามแผน', ok: '🟢 พอ' }[r.st];
   var kdLag = r.kd != null ? r3(r.kd - r.onhand) : null;
   return '<div class="rf-row ' + r.st + '" data-rf="' + esc(r.code) + '">' +
     '<div class="rf-top">' + r.locs.map(function (l) { return '<span class="pk-loc">' + esc(shortLoc(l)) + '</span>'; }).join('') +
-      '<span class="rf-st">' + stl + '</span>' + (r.fill ? '<span class="rf-fill">เติม ' + esc(fmtQ(r.fill)) + ' <small>' + esc(r.unit) + '</small></span>' : '') + '</div>' +
+      '<span class="rf-st">' + stl + '</span>' + (r.fill ? '<span class="rf-fill">เติม ' + esc(fmtQ(r.fill)) + ' <small>' + esc(r.unit) + (r.packs ? ' (' + esc(rfPackTxt(r)) + ')' : '') + '</small></span>' : '') + '</div>' +
     '<div class="rf-mid">' + (r.p ? imgTag(partImgId(r.p), 120, 'pk-img') : '') + '<div><b>' + esc(r.code) + '</b> · ' + esc(name) +
       '<div class="rf-nums"><span>คงเหลือ <b>' + esc(fmtQ(r.onhand)) + '</b></span>' +
         '<span>จอง <b>' + esc(fmtQ(r.resv)) + '</b></span>' +
@@ -3549,7 +3554,7 @@ function bdCardHtml(r) {
   return '<div class="bd-card ' + r.st + (BD.fresh[r.code] ? ' fresh' : '') + '" data-bd="' + esc(r.code) + '">' +
     '<div class="bd-ct">' + (r.locs.length ? r.locs.map(function (l) { return '<span class="bd-loc">' + esc(shortLoc(l)) + '</span>'; }).join('') : '<span class="bd-loc">–</span>') +
       (BD.fresh[r.code] ? '<span class="bd-new">🆕 ใหม่</span>' : '') +
-      (r.fill ? '<span class="bd-fill">เติม <b>' + esc(fmtQ(r.fill)) + '</b><small>' + esc(r.unit) + '</small></span>' : '<span class="bd-ok">พอ</span>') + '</div>' +
+      (r.fill ? '<span class="bd-fill">เติม <b>' + esc(fmtQ(r.fill)) + '</b><small>' + esc(r.unit) + '</small>' + (r.packs ? '<em class="bd-pk">📦 ' + esc(rfPackTxt(r)) + '</em>' : '') + '</span>' : '<span class="bd-ok">พอ</span>') + '</div>' +
     '<div class="bd-cm">' + (r.p ? imgTag(partImgId(r.p), 120, 'bd-img') : '') + '<div><b>' + esc(r.code) + '</b><div class="small">' + esc(name) + '</div>' +
       (r.p && r.p.line ? '<div class="small muted">Line ' + esc(r.p.line) + '</div>' : '') + '</div></div>' +
     (pct != null ? '<div class="bd-bar"><i style="width:' + pct + '%"></i></div>' : '') +
@@ -3690,9 +3695,10 @@ function openRefillItem(r) {
     '<div class="small muted">นับ ' + esc(fmtQ(r.base)) + ' (' + esc(fmtTime(r.t0)) + ') − ใช้จริง ' + esc(fmtQ(r.used)) + ' + เติม ' + esc(fmtQ(r.refill)) + (r.adj ? ' · ปรับ ' + esc(fmtQ(r.adj)) : '') + (r.kd != null ? ' · Kingdee ช่องนี้ ' + esc(kdFmt(r.kd)) : '') + '</div>' +
     (r.jobs.length ? '<details class="small"><summary>Job ที่ใช้ Part นี้ ' + r.jobs.length + ' งาน</summary>' + r.jobs.map(function (j) {
       return '<div>' + (j.started ? '▶️ เริ่มแล้ว' : '⏸ รอเริ่ม') + ' · ' + esc(j.no) + ' · ' + esc(j.model) + ' · ผลิต ' + j.done + '/' + j.plan + ' → ' + (j.started ? 'จอง ' : 'ต้องใช้ ') + esc(fmtQ(j.need)) + '</div>'; }).join('') + '</details>' : '') +
+    (r.need ? '<div class="small rf-pkinfo">ขาด ' + esc(fmtQ(r.need)) + ' ' + esc(r.unit) + (r.pack ? ' → ปัดเต็มแพ็ค <b>' + esc(rfPackTxt(r)) + ' = ' + esc(fmtQ(r.fill)) + '</b> (Packing จากนับสต๊อก)' : ' · ยังไม่มี Packing จากการนับสต๊อก') + '</div>' : '') +
     '<div class="seg rf-seg"><button data-rft="refill" class="active">➕ เติมของ</button><button data-rft="adjust">± ปรับยอด</button></div>' +
-    '<div class="pkq"><label for="rfQty" id="rfQtyL">จำนวนที่เติม (' + esc(r.unit) + ')</label><div class="pkq-in"><button type="button" class="btn" id="rfMinus">−</button>' +
-      '<input id="rfQty" type="number" inputmode="decimal" step="any" value="' + esc(r.fill ? fmtQ(r.fill) : '') + '"><button type="button" class="btn" id="rfPlus">+</button>' +
+    '<div class="pkq"><label for="rfQty" id="rfQtyL">จำนวนที่เติม (' + esc(r.unit) + ')</label><div class="pkq-in"><button type="button" class="btn" id="rfMinus">−' + (r.pack ? esc(fmtQ(r.pack)) : '') + '</button>' +
+      '<input id="rfQty" type="number" inputmode="decimal" step="any" value="' + esc(r.fill ? fmtQ(r.fill) : '') + '"><button type="button" class="btn" id="rfPlus">+' + (r.pack ? esc(fmtQ(r.pack)) : '') + '</button>' +
       '<button type="button" class="btn" id="rfCam">📷 ป้ายกล่อง</button></div></div>' +
     '<input id="rfNote" class="ed-note" type="text" maxlength="150" placeholder="หมายเหตุ (ไม่บังคับ)">' +
     '<div id="rfMsg"></div>' +
@@ -3705,10 +3711,11 @@ function openRefillItem(r) {
     b.onclick = function () {
       type = b.getAttribute('data-rft');
       Array.prototype.forEach.call(document.querySelectorAll('[data-rft]'), function (x) { x.classList.toggle('active', x === b); });
+      $('rfMinus').textContent = '−' + (type === 'refill' && r.pack ? fmtQ(r.pack) : ''); $('rfPlus').textContent = '+' + (type === 'refill' && r.pack ? fmtQ(r.pack) : '');
       $('rfQtyL').textContent = type === 'adjust' ? 'ปรับยอด + / − (' + r.unit + ') เช่น −5 = หายไป 5' : 'จำนวนที่เติม (' + r.unit + ')';
     };
   });
-  function step(d) { var n = Number($('rfQty').value) || 0; $('rfQty').value = fmtQ(type === 'refill' ? Math.max(0, n + d) : n + d); }
+  function step(d) { var n = Number($('rfQty').value) || 0; if (type === 'refill' && r.pack) d *= r.pack; $('rfQty').value = fmtQ(type === 'refill' ? Math.max(0, n + d) : n + d); }
   $('rfMinus').onclick = function () { step(-1); };
   $('rfPlus').onclick = function () { step(1); };
   $('rfNo').onclick = closeModal;
