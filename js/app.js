@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261208-1557'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261208-1632'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -115,6 +115,7 @@ function toast(msg, ms) {
   clearTimeout(toastT); toastT = setTimeout(function () { t.classList.add('hidden'); }, ms || 1800);
 }
 function openModal(html) {
+  if (typeof BD !== 'undefined' && BD.tv) return;   // โหมดทีวี Dashboard เติมพาร์ท: ไม่มีหน้าต่างเด้ง
   var m = $('modal');
   // ปิดแป้นพิมพ์ (iPhone ดันหน้าขึ้นเมื่อแป้นพิมพ์เปิด) แล้วเปิดหน้าต่างที่ด้านบนสุดเสมอ
   if (document.activeElement && document.activeElement.blur && document.activeElement !== document.body) document.activeElement.blur();
@@ -479,7 +480,8 @@ function setTab(t) {
   if ((t === 'stock' || t === 'search') && (!KD_NAMES || !Object.keys(KD_NAMES).some(function (k) { return KD_NAMES[k][2]; }))) loadKd(true);   // หน่วยจาก Kingdee ยังไม่มีในเครื่อง → โหลดใหม่
   if (t === 'stock') loadWhImg().then(function (w) { if (w && w.changed && S.tab === 'stock') { w.changed = false; renderStockIfActive(); } }, function () {}); // รูป Part จาก WH (เหมือนหน้าค้นหา)
   if (t === 'refill' || t === 'board') loadRefill(true);
-  if (t === 'board') { try { history.replaceState(null, '', location.pathname + location.search + '#board'); } catch (e) { /* */ } } else if (/#board/.test(location.hash)) { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* */ } }
+  if (t === 'board') { try { history.replaceState(null, '', location.pathname + location.search + (BD.tv ? '#boardtv' : '#board')); } catch (e) { /* */ } } else if (/#board/.test(location.hash)) { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* */ } }
+  if (t !== 'board' && BD.tv) bdTvOff();
   if (t === 'stock') { loadStockSessions().then(function () { if (S.tab === 'stock') renderStock(); }, function () {}); if (STK.sid) syncStockCounts().catch(function () {}); }
 }
 
@@ -3521,7 +3523,7 @@ var BD = { f: store('h9pl_bd_f') || 'need', sort: store('h9pl_bd_sort') || 'urge
   sound: store('h9pl_bd_sound') !== '0', seen: jget('h9pl_bd_seen') || null, fresh: {} };
 function bdAlarm(n) {
   if (BD.sound) { beep(false); setTimeout(function () { beep(false); }, 600); setTimeout(function () { beep(false); }, 1200); }
-  toast('🚨 มี Part ต้องเติมเพิ่ม ' + n + ' รายการ', 5000);
+  if (!BD.tv) toast('🚨 มี Part ต้องเติมเพิ่ม ' + n + ' รายการ', 5000);
   try {
     if (window.Notification && Notification.permission === 'granted') {
       var t = '🚨 ต้องเติมพาร์ท ' + n + ' รายการใหม่', body = Object.keys(BD.fresh).slice(0, 5).join(', ');
@@ -3536,7 +3538,7 @@ function bdCheckNew(rows) {
   var now = {}; rows.forEach(function (r) { if (r.st !== 'ok') now[r.code] = r.st; });
   if (BD.seen) {
     var add = Object.keys(now).filter(function (c) { return !BD.seen[c] || (BD.seen[c] === 'plan' && now[c] === 'low'); });
-    add.forEach(function (c) { BD.fresh[c] = 1; });
+    add.forEach(function (c) { BD.fresh[c] = Date.now(); });
     if (add.length && BD.lastAlarmKey !== add.join(',')) { BD.lastAlarmKey = add.join(','); bdAlarm(add.length); }
   }
   BD.seen = now; jset('h9pl_bd_seen', now);
@@ -3575,6 +3577,7 @@ function renderBoard() {
   if (!RF.data && !RF.loading && !RF.err) setTimeout(function () { loadRefill(true); }, 0);
   var all = refillRows();
   bdCheckNew(all);
+  if (BD.tv) { renderBoardTv(all); return; }
   var lines = []; all.forEach(function (r) { var l = r.p && r.p.line; if (l && lines.indexOf(l) < 0) lines.push(l); }); lines.sort();
   var rows = all.filter(function (r) { return BD.line === 'all' || (r.p && String(r.p.line) === String(BD.line)); });
   var cnt = { low: 0, plan: 0, ok: 0 }; rows.forEach(function (r) { cnt[r.st]++; });
@@ -3591,7 +3594,7 @@ function renderBoard() {
     '<div class="bd-head"><b>🚨 Dashboard เติมพาร์ท</b><span class="small muted">' + (RF.data ? 'อัปเดต ' + esc(fmtTime(RF.at)) : '') + (BC.at ? ' · ยอดผลิต ' + esc(fmtTime(BC.at)) : '') + (RF.loading ? ' · ⏳' : '') + '</span>' +
       '<span class="bd-tools"><button class="btn sm" id="bdSound">' + (BD.sound ? '🔊' : '🔇') + '</button>' +
       (notif === 'default' ? '<button class="btn sm" id="bdNotif">🔔 เปิดแจ้งเตือน</button>' : notif === 'denied' ? '<span class="small muted">🔕 แจ้งเตือนถูกปิดในเบราว์เซอร์</span>' : '') +
-      '<button class="btn sm" id="bdFull">⛶</button><button class="btn sm" id="bdRe">🔄</button></span></div>' +
+      '<button class="btn sm" id="bdTvBtn">📺 โหมดทีวี</button><button class="btn sm" id="bdFull">⛶</button><button class="btn sm" id="bdRe">🔄</button></span></div>' +
     (RF.err ? '<div class="msg warn small">' + esc(RF.err) + '</div>' : '') + (BC.err ? '<div class="msg warn small">' + esc(BC.err) + '</div>' : '') +
     '<div class="bd-kpi">' +
       '<button class="bd-k low' + (BD.f === 'low' ? ' on' : '') + '" data-bdf="low"><b>' + cnt.low + '</b>🔴 ต้องเติมตอนนี้</button>' +
@@ -3604,7 +3607,7 @@ function renderBoard() {
       (Object.keys(BD.fresh).length ? '<button class="fchip" id="bdAck">✔ รับทราบ 🆕 ' + Object.keys(BD.fresh).length + '</button>' : '') + '</div>' +
     (!RF.data ? '<div class="msg idle">' + (RF.loading ? '⏳ กำลังโหลด…' : 'ยังไม่มีข้อมูล') + '</div>' :
       list.length ? '<div class="bd-grid">' + list.map(bdCardHtml).join('') + '</div>' : '<div class="msg ok bd-allok">🎉 ไม่มี Part ที่ต้องเติม</div>') +
-    '<div class="small muted center">แตะการ์ดเพื่อบันทึกการเติม / ตั้ง Min/Max · อัปเดตเองทุก 2 นาที · ลิงก์จอนี้: ' + esc(APP_URL) + '#board</div></div>';
+    '<div class="small muted center">แตะการ์ดเพื่อบันทึกการเติม / ตั้ง Min/Max · อัปเดตเองทุก 2 นาที · ลิงก์จอนี้: ' + esc(APP_URL) + '#board · โหมดทีวี: ' + esc(APP_URL) + '#boardtv</div></div>';
   Array.prototype.forEach.call(document.querySelectorAll('[data-bdf]'), function (b) { b.onclick = function () { BD.f = b.getAttribute('data-bdf'); store('h9pl_bd_f', BD.f); renderBoard(); }; });
   Array.prototype.forEach.call(document.querySelectorAll('[data-bdl]'), function (b) { b.onclick = function () { BD.line = b.getAttribute('data-bdl'); store('h9pl_bd_line', BD.line); renderBoard(); }; });
   $('bdSort').onclick = function () { BD.sort = BD.sort === 'urgent' ? 'route' : 'urgent'; store('h9pl_bd_sort', BD.sort); renderBoard(); };
@@ -3613,11 +3616,73 @@ function renderBoard() {
   if ($('bdNotif')) $('bdNotif').onclick = function () { Notification.requestPermission().then(function () { renderBoard(); }); };
   $('bdFull').onclick = function () { try { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen(); } catch (e) { /* */ } };
   $('bdRe').onclick = function () { loadRefill(true); };
+  $('bdTvBtn').onclick = function () { bdTvOn(true); };
   Array.prototype.forEach.call(document.querySelectorAll('[data-bd]'), function (b) {
     b.onclick = function () { var c = b.getAttribute('data-bd'); delete BD.fresh[c]; openRefillItem(all.filter(function (r) { return r.code === c; })[0]); };
   });
 }
+// ---- 📺 โหมดทีวีของ Dashboard เติมพาร์ท: แสดงผลอย่างเดียว ไม่มีหน้าต่างเด้งให้กด · ลิงก์ ...#boardtv ----
+// เต็มจอ · จอไม่ดับ · การ์ดเยอะเกินจอ → เปลี่ยนหน้าเองทุก 15 วินาที · Part ใหม่ขึ้นแถบแจ้งเตือน + 🆕 แล้วหายเองใน 10 นาที
+var BD_TV_PAGE_MS = 15000, BD_FRESH_MS = 600000;
+function bdTvOn(user) {
+  BD.tv = true; BD.page = 0;
+  var el = $('bdTv');
+  if (!el) { el = document.createElement('div'); el.id = 'bdTv'; el.className = 'bdtv'; document.body.appendChild(el); }
+  el.classList.remove('hidden'); document.body.classList.add('tv-on');
+  try { history.replaceState(null, '', location.pathname + location.search + '#boardtv'); } catch (e) { /* */ }
+  if (user) try { if (document.documentElement.requestFullscreen && !document.fullscreenElement) document.documentElement.requestFullscreen().catch(function () {}); } catch (e) { /* */ }
+  tvWake();
+  clearInterval(BD.pageTimer); BD.pageTimer = setInterval(function () { BD.page = (BD.page || 0) + 1; if (BD.tv && S.tab === 'board') renderBoard(); }, BD_TV_PAGE_MS);
+  clearInterval(BD.clock); BD.clock = setInterval(function () { if ($('bdtvClock')) $('bdtvClock').textContent = new Date().toTimeString().slice(0, 5); }, 15000);
+  if (S.tab !== 'board') setTab('board'); else renderBoard();
+}
+function bdTvOff() {
+  BD.tv = false; clearInterval(BD.pageTimer); clearInterval(BD.clock);
+  var el = $('bdTv'); if (el) el.classList.add('hidden'); document.body.classList.remove('tv-on');
+  try { if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen(); } catch (e) { /* */ }
+  try { if (TV.lock) TV.lock.release(); } catch (e) { /* */ } TV.lock = null;
+  try { history.replaceState(null, '', location.pathname + location.search + (S.tab === 'board' ? '#board' : '')); } catch (e) { /* */ }
+  if (S.tab === 'board') renderBoard();
+}
+function renderBoardTv(all) {
+  var el = $('bdTv'); if (!el) { bdTvOn(false); return; }
+  closeModal();
+  Object.keys(BD.fresh).forEach(function (c) { if (Date.now() - BD.fresh[c] > BD_FRESH_MS) delete BD.fresh[c]; });
+  var rows = all.filter(function (r) { return BD.line === 'all' || (r.p && String(r.p.line) === String(BD.line)); });
+  var cnt = { low: 0, plan: 0, ok: 0 }; rows.forEach(function (r) { cnt[r.st]++; });
+  var need = rows.filter(function (r) { return r.st !== 'ok'; }).sort(function (a, b) {
+    var sa = a.st === 'low' ? 0 : 1, sb = b.st === 'low' ? 0 : 1;
+    return sa - sb || (BD.fresh[b.code] ? 1 : 0) - (BD.fresh[a.code] ? 1 : 0) || a.proj / Math.max(1, a.min || a.max || 1) - b.proj / Math.max(1, b.min || b.max || 1);
+  });
+  // จำนวนการ์ดต่อหน้าตามขนาดจอ
+  var W = window.innerWidth, H = window.innerHeight, cw = Math.max(300, W / 5), ch = Math.max(210, H / 3.6);
+  var cols = Math.max(1, Math.floor((W - 30) / cw)), rws = Math.max(1, Math.floor((H - 260) / ch)), per = cols * rws;
+  var pages = Math.max(1, Math.ceil(need.length / per)), pg = (BD.page || 0) % pages;
+  var show = need.slice(pg * per, pg * per + per);
+  var fresh = Object.keys(BD.fresh).filter(function (c) { return need.some(function (r) { return r.code === c; }); });
+  var kdLag = 0; rows.forEach(function (r) { if (r.kd != null && r.kd - r.onhand > 0) kdLag++; });
+  el.innerHTML =
+    '<div class="bdtv-top"><div class="bdtv-title">🚨 ต้องเติมพาร์ท' + (BD.line !== 'all' ? ' · Line ' + esc(BD.line) : '') + '</div>' +
+      '<div class="bdtv-k low"><b>' + cnt.low + '</b>ต้องเติมตอนนี้</div><div class="bdtv-k plan"><b>' + cnt.plan + '</b>ไม่พอตามแผน</div>' +
+      '<div class="bdtv-k ok"><b>' + cnt.ok + '</b>พอ</div><div class="bdtv-k kd"><b>' + kdLag + '</b>Kingdee ยังไม่ตัด</div>' +
+      '<div class="bdtv-clock"><b id="bdtvClock">' + new Date().toTimeString().slice(0, 5) + '</b><small>' + (RF.data ? 'อัปเดต ' + esc(fmtTime(RF.at).slice(-5)) : '') + (RF.loading ? ' ⏳' : '') + '</small></div>' +
+      '<button class="bdtv-x" id="bdTvX" aria-label="ออกจากโหมดทีวี">✕</button></div>' +
+    (fresh.length ? '<div class="bdtv-alert">🔔 ต้องเติมใหม่: ' + fresh.map(function (c) { var r = need.filter(function (x) { return x.code === c; })[0]; return '<b>' + esc(r && r.locs[0] ? shortLoc(r.locs[0]) : c) + '</b> ' + esc(c); }).join(' · ') + '</div>' : '') +
+    (RF.err || BC.err ? '<div class="bdtv-err">' + esc(RF.err || BC.err) + '</div>' : '') +
+    (!RF.data ? '<div class="bdtv-empty">' + (RF.loading ? '⏳ กำลังโหลด…' : 'ยังไม่มีข้อมูล') + '</div>' :
+      need.length ? '<div class="bdtv-grid" style="grid-template-columns:repeat(' + cols + ',1fr)">' + show.map(bdCardHtml).join('') + '</div>' : '<div class="bdtv-empty ok">🎉 ไม่มี Part ที่ต้องเติม</div>') +
+    '<div class="bdtv-foot">' + bdRunningHtml() + '<span class="bdtv-pg">' + (pages > 1 ? 'หน้า ' + (pg + 1) + '/' + pages + ' · ' : '') + 'อัปเดตเองทุก 2 นาที</span></div>';
+  $('bdTvX').onclick = function (e) { e.stopPropagation(); bdTvOff(); };
+}
+// ทีวี: กดปุ่มใดก็ได้บนรีโมท → กลับเข้าเต็มจอ (เบราว์เซอร์ยอมเฉพาะตอนมีการกด) · Esc = ออกจากเต็มจอเท่านั้น
+document.addEventListener('click', function (e) {
+  if (!BD.tv || document.fullscreenElement || !document.documentElement.requestFullscreen || (e.target.closest && e.target.closest('#bdTvX'))) return;
+  try { document.documentElement.requestFullscreen().catch(function () {}); } catch (x) { /* */ }
+}, true);
+window.addEventListener('resize', function () { if (BD.tv && S.tab === 'board') renderBoard(); });
+document.addEventListener('visibilitychange', function () { if (BD.tv && document.visibilityState === 'visible') { tvWake(); loadRefill(true); } });
 function openRefillItem(r) {
+  if (BD.tv) return;   // โหมดทีวี: ไม่เปิดหน้าต่างให้กด
   if (!r) return;
   var y = window.scrollY;
   openModal('<h3>🚚 ' + esc(r.code) + '</h3><div>' + esc(r.p ? r.p.name : extraName(r.code)) + ' · ' + r.locs.map(shortLoc).join(', ') + '</div>' +
@@ -4937,12 +5002,14 @@ var hq = decodeURIComponent((location.hash.match(/[#&]q=([^&]*)/) || [])[1] || '
 var lastView = null;
 try { lastView = JSON.parse(sessionStorage.getItem('h9pl_view') || 'null'); } catch (e) { lastView = null; }
 if (lastView && lastView.stk) STKS.view = lastView.stk;
-if (/#board/.test(location.hash)) setTab('board');
+if (/#boardtv/.test(location.hash)) bdTvOn(false);
+else if (/#board/.test(location.hash)) setTab('board');
 else if (!hq && lastView && lastView.tab && lastView.tab !== 'search' && !/[?&]tv=1/.test(location.search)) setTab(lastView.tab); else render();
 if (hq) handleScan(hq, 'link');
 window.addEventListener('hashchange', function () {
   var q = (location.hash.match(/[#&]q=([^&]*)/) || [])[1];
   if (q) { closeModal(); handleScan(decodeURIComponent(q), 'link'); }
+  else if (/#boardtv/.test(location.hash) && !BD.tv) { closeModal(); bdTvOn(false); }
   else if (/#board/.test(location.hash) && S.tab !== 'board') { closeModal(); setTab('board'); }
 });
 document.addEventListener('visibilitychange', function () { if (!document.hidden) { checkUpdate(); syncAssignments().catch(function () {}); } });
