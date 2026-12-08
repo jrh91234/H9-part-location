@@ -31,6 +31,8 @@ const STK_MOVE_SHEET = 'StockMoves'; // การเคลื่อนไหว�
 const STK_MOVE_HEADERS = ['at', 'type', 'part_code', 'qty', 'location', 'by', 'note'];
 const MINMAX_SHEET = 'StockMinMax'; // จุดสั่งเติม Min / Max ต่อ Part
 const MINMAX_HEADERS = ['part_code', 'min', 'max', 'updated_by', 'updated_at'];
+const KDLINE_SHEET = 'KdLineLast';   // ยอด Kingdee ใน H9组装-线边库 รอบล่าสุดต่อ Part — ยอดเพิ่ม = WH โอนเข้า (บันทึกเป็น StockMoves type kdin)
+const KDLINE_HEADERS = ['part_code', 'qty', 'snapshot_at'];
 const PACK_SHEET = 'StockPacks';   // แก้ Packing เอง (ชิ้น/กล่อง หรือ ชิ้น/ถุง) — ใหม่กว่าการนับ = ใช้ค่านี้
 const PACK_HEADERS = ['part_code', 'per_pack', 'updated_by', 'updated_at'];
 const TZ = 'Asia/Bangkok';
@@ -46,7 +48,7 @@ const API_ACTIONS = { ping: ping, checkPin: checkPin, renameStockCounter: rename
   getPickStats: getPickStats, getPickDetail: getPickDetail, getPickJobs: getPickJobs, createPickJob: createPickJob, closePickJob: closePickJob,
   getStockSessions: getStockSessions, createStockSession: createStockSession, closeStockSession: closeStockSession, reopenStockSession: reopenStockSession,
   deleteStockSession: deleteStockSession, getStockCounts: getStockCounts, getStockPhoto: getStockPhoto, getStockPhotoLinks: getStockPhotoLinks, checkDrive: checkDrive, addStockCount: addStockCount, deleteStockCount: deleteStockCount, getStockAdopts: getStockAdopts, setStockAdopt: setStockAdopt, getStockSync: getStockSync, getLocStock: getLocStock, transferStockToMap: transferStockToMap,
-  getRefillData: getRefillData, addStockMove: addStockMove, setMinMax: setMinMax, setPack: setPack };
+  getRefillData: getRefillData, addStockMove: addStockMove, setMinMax: setMinMax, setPack: setPack, syncKdLine: syncKdLine };
 // คำสั่งอ่านอย่างเดียว — คำสั่งอื่นที่สำเร็จจะเพิ่มเลขเวอร์ชันข้อมูล (เครื่องอื่นรู้ว่าต้องโหลดใหม่ โดยไม่ต้องอ่านชีททุกครั้ง)
 const READ_ACTION_RE = /^(get|list|find|ping|check)/;
 
@@ -1110,6 +1112,34 @@ function readPackEdits_() {
     if (c && per > 0) out[c] = { per: per, by: String(r[2] || ''), at: ts_(r[3]), row: i + 2 };
   });
   return out;
+}
+/** หน้าเว็บส่งยอด Kingdee ใน 线边库 (ต่อ Part) ของรอบ snapshot ใหม่ → ยอดที่เพิ่มจากรอบก่อน = WH โอนเข้า
+ *  Part ที่ไม่เคยเห็นมาก่อน = ตั้งต้น (ไม่นับเป็นโอนเข้า) · คืน moves ทั้งหมด */
+function syncKdLine(by, snap, sums) {
+  snap = String(snap || ''); sums = sums || {};
+  const t = new Date(snap);
+  if (!snap || isNaN(t)) throw new Error('snapshot ไม่ถูกต้อง');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const props = PropertiesService.getScriptProperties(), last = props.getProperty('KDLINE_SNAP') || '';
+    if (last && new Date(last) >= t) return readMoves_();   // รอบนี้ (หรือใหม่กว่า) บันทึกไปแล้ว
+    const sh = sheetWith_(KDLINE_SHEET, KDLINE_HEADERS), n = sh.getLastRow() - 1, prev = {};
+    if (n > 0) sh.getRange(2, 1, n, 3).getValues().forEach(function (r) { const c = String(r[0]).trim(); if (c) prev[c] = Number(r[1]) || 0; });
+    const at = Utilities.formatDate(t, TZ, "yyyy-MM-dd'T'HH:mm:ss"), moves = [], rows = [];
+    Object.keys(prev).forEach(function (c) { if (!(c in sums)) sums[c] = prev[c]; });   // Part ที่ไม่ได้ส่งมา = คงเดิม
+    Object.keys(sums).forEach(function (k) {
+      const c = cleanId_(k, 40).toUpperCase(), q = Math.round((Number(sums[k]) || 0) * 1000) / 1000;
+      if (!c) return;
+      rows.push([c, q, at]);
+      if (last && c in prev && q - prev[c] > 1e-6) moves.push([at, 'kdin', c, Math.round((q - prev[c]) * 1000) / 1000, '', 'Kingdee', 'โอนเข้า H9组装-线边库 ' + prev[c] + ' → ' + q]);
+    });
+    if (n > 0) sh.getRange(2, 1, n, 3).clearContent();
+    if (rows.length) sh.getRange(2, 1, rows.length, 3).setValues(rows);
+    if (moves.length) { const ms = sheetWith_(STK_MOVE_SHEET, STK_MOVE_HEADERS); ms.getRange(ms.getLastRow() + 1, 1, moves.length, STK_MOVE_HEADERS.length).setValues(moves); }
+    props.setProperty('KDLINE_SNAP', snap);
+    return readMoves_();
+  } finally { lock.releaseLock(); }
 }
 /** แก้ Packing ของ Part (ใส่ผิดตอนนับ) → คืน packs ทั้งหมด */
 function setPack(by, code, per) {
