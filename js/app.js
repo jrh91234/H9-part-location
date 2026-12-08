@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261208-1640'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261208-1645'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3465,7 +3465,7 @@ function refillRows() {
     r.st = r.min != null && r.onhand <= r.min ? 'low' : (r.min != null ? r.proj < r.min : r.proj < 0) ? 'plan' : 'ok';
     var target = r.max != null ? r.max : r.min != null ? r.min : 0;
     r.need = r.st === 'ok' ? 0 : Math.max(0, Math.ceil(target - r.proj));   // ขาดจริง
-    var pk = (D.packs || {})[c]; r.pack = pk && pk.per > 0 ? pk.per : 0;
+    var pk = (D.packs || {})[c]; r.pack = pk && pk.per > 0 ? pk.per : 0; r.packSrc = r.pack ? pk : null;
     r.packs = r.pack && r.need ? Math.ceil(r.need / r.pack) : 0;             // ปัดขึ้นให้เต็มกล่อง/ถุง
     r.fill = r.packs ? r3(r.packs * r.pack) : r.need;
     r.unit = r.unit || (r.p ? partUnit(r.p) : '');
@@ -3692,10 +3692,11 @@ function openRefillItem(r) {
   var y = window.scrollY;
   openModal('<h3>🚚 ' + esc(r.code) + '</h3><div>' + esc(r.p ? r.p.name : extraName(r.code)) + ' · ' + r.locs.map(shortLoc).join(', ') + '</div>' +
     '<div class="rf-nums"><span>คงเหลือ <b>' + esc(fmtQ(r.onhand)) + '</b></span><span>จอง <b>' + esc(fmtQ(r.resv)) + '</b></span><span>คาดการณ์ <b>' + esc(fmtQ(r.proj)) + '</b></span><span>รอเริ่ม <b>' + esc(fmtQ(r.wait)) + '</b></span></div>' +
+    '<div class="small muted">คาดการณ์ = คงเหลือ − จอง → ยอดที่จะเหลือในช่อง เมื่อ Job ที่เริ่มแล้วผลิตครบแผน (ติดลบ = ของไม่พอ)</div>' +
     '<div class="small muted">นับ ' + esc(fmtQ(r.base)) + ' (' + esc(fmtTime(r.t0)) + ') − ใช้จริง ' + esc(fmtQ(r.used)) + ' + เติม ' + esc(fmtQ(r.refill)) + (r.adj ? ' · ปรับ ' + esc(fmtQ(r.adj)) : '') + (r.kd != null ? ' · Kingdee ช่องนี้ ' + esc(kdFmt(r.kd)) : '') + '</div>' +
     (r.jobs.length ? '<details class="small"><summary>Job ที่ใช้ Part นี้ ' + r.jobs.length + ' งาน</summary>' + r.jobs.map(function (j) {
       return '<div>' + (j.started ? '▶️ เริ่มแล้ว' : '⏸ รอเริ่ม') + ' · ' + esc(j.no) + ' · ' + esc(j.model) + ' · ผลิต ' + j.done + '/' + j.plan + ' → ' + (j.started ? 'จอง ' : 'ต้องใช้ ') + esc(fmtQ(j.need)) + '</div>'; }).join('') + '</details>' : '') +
-    (r.need ? '<div class="small rf-pkinfo">ขาด ' + esc(fmtQ(r.need)) + ' ' + esc(r.unit) + (r.pack ? ' → ปัดเต็มแพ็ค <b>' + esc(rfPackTxt(r)) + ' = ' + esc(fmtQ(r.fill)) + '</b> (Packing จากนับสต๊อก)' : ' · ยังไม่มี Packing จากการนับสต๊อก') + '</div>' : '') +
+    (r.need ? '<div class="small rf-pkinfo">ขาด ' + esc(fmtQ(r.need)) + ' ' + esc(r.unit) + (r.pack ? ' → ปัดเต็มแพ็ค <b>' + esc(rfPackTxt(r)) + ' = ' + esc(fmtQ(r.fill)) + '</b> (Packing ' + (r.packSrc && r.packSrc.src === 'edit' ? 'ที่แก้ไว้' : 'จากนับสต๊อก') + ')' : ' · ยังไม่มี Packing จากการนับสต๊อก') + '</div>' : '') +
     '<div class="seg rf-seg"><button data-rft="refill" class="active">➕ เติมของ</button><button data-rft="adjust">± ปรับยอด</button></div>' +
     '<div class="pkq"><label for="rfQty" id="rfQtyL">จำนวนที่เติม (' + esc(r.unit) + ')</label><div class="pkq-in"><button type="button" class="btn" id="rfMinus">−' + (r.pack ? esc(fmtQ(r.pack)) : '') + '</button>' +
       '<input id="rfQty" type="number" inputmode="decimal" step="any" value="' + esc(r.fill ? fmtQ(r.fill) : '') + '"><button type="button" class="btn" id="rfPlus">+' + (r.pack ? esc(fmtQ(r.pack)) : '') + '</button>' +
@@ -3705,7 +3706,10 @@ function openRefillItem(r) {
     '<div class="actions"><button class="btn" id="rfNo">ปิด</button><button class="btn ck-yes" id="rfOk">💾 บันทึก</button></div>' +
     '<h4 style="margin:14px 0 4px">⚙ จุดสั่งเติม</h4><div class="rf-mm"><label>Min <input id="rfMin" type="number" inputmode="decimal" min="0" step="any" value="' + (r.min != null ? esc(fmtQ(r.min)) : '') + '"></label>' +
       '<label>Max <input id="rfMax" type="number" inputmode="decimal" min="0" step="any" value="' + (r.max != null ? esc(fmtQ(r.max)) : '') + '"></label>' +
-      '<button class="btn" id="rfMmSave">บันทึก Min/Max</button></div>');
+      '<button class="btn" id="rfMmSave">บันทึก Min/Max</button></div>' +
+    '<h4 style="margin:14px 0 4px">📦 Packing (ชิ้นต่อกล่อง/ถุง)</h4><div class="rf-mm"><label>' + esc(r.unit || 'ชิ้น') + '/แพ็ค <input id="rfPack" type="number" inputmode="decimal" min="0" step="any" value="' + (r.pack ? esc(fmtQ(r.pack)) : '') + '"></label>' +
+      '<button class="btn" id="rfPackSave">บันทึก Packing</button></div>' +
+      '<div class="small muted">' + (r.packSrc ? (r.packSrc.src === 'edit' ? 'แก้ล่าสุดโดย ' + esc(r.packSrc.by || '') : 'จากการนับสต๊อก' + (r.packSrc.loc ? ' ' + esc(shortLoc(r.packSrc.loc)) : '')) + ' · ' + esc(String(r.packSrc.at || '').replace('T', ' ').slice(0, 16)) + ' — ถ้านับใหม่และใส่ Packing จะใช้ค่าจากการนับล่าสุด' : 'ยังไม่มี Packing — ใส่ได้เลย') + '</div>');
   var type = 'refill';
   Array.prototype.forEach.call(document.querySelectorAll('[data-rft]'), function (b) {
     b.onclick = function () {
@@ -3737,6 +3741,15 @@ function openRefillItem(r) {
       if (RF.data) RF.data.moves = moves; jset('h9pl_refill', { data: RF.data, at: RF.at });
       closeModal(); renderRefillIfActive(); window.scrollTo(0, y); beep(true);
       toast((type === 'adjust' ? '± ปรับยอด ' : '➕ เติม ') + r.code + ' ' + fmtQ(n) + ' ' + r.unit);
+    }, function (e) { btn.disabled = false; $('rfMsg').innerHTML = '<div class="ck-res err"><div class="h">❌ บันทึกไม่ได้: ' + esc(e.network ? 'ไม่มีเน็ต' : e.message) + '</div></div>'; });
+  };
+  $('rfPackSave').onclick = function () {
+    var v = Number($('rfPack').value), btn = this;
+    if (!(v > 0)) { $('rfMsg').innerHTML = '<div class="ck-res err"><div class="h">❌ Packing ต้องมากกว่า 0</div></div>'; return; }
+    btn.disabled = true;
+    api('setPack', userName(), r.code, v).then(function (packs) {
+      if (RF.data) RF.data.packs = packs; jset('h9pl_refill', { data: RF.data, at: RF.at });
+      closeModal(); renderRefillIfActive(); window.scrollTo(0, y); toast('📦 Packing ' + r.code + ' = ' + fmtQ(v) + ' ' + r.unit);
     }, function (e) { btn.disabled = false; $('rfMsg').innerHTML = '<div class="ck-res err"><div class="h">❌ บันทึกไม่ได้: ' + esc(e.network ? 'ไม่มีเน็ต' : e.message) + '</div></div>'; });
   };
   $('rfMmSave').onclick = function () {
