@@ -746,3 +746,9 @@ body.tv-on { overflow: hidden; }
 .us-t .pk-loc { white-space: nowrap; }
 .us-t .us-neg { color: var(--red); font-weight: 700; }
 .us-t .us-pos { color: var(--green); font-weight: 700; }
+.slot .q { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; }
+.slot .q .q-cnt { color: var(--muted); font-weight: 600; }
+.slot .q .q-live { color: var(--green, #15803d); }
+.slot .q .q-live.plan { color: #b45309; }
+.slot .q .q-live.low { color: var(--red); }
+.slot .q small { font-weight: 400; }

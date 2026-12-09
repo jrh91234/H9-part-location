@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261209-0622'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261209-0627'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -695,12 +695,28 @@ function openSlotPicker(p) {
   });
 }
 
+// ยอดบนผัง: 📦 ยอดนับล่าสุด + คงเหลือตอนนี้ (นับ + Workshop − ใช้จริง + เติม) จากหน้าเติมพาร์ท
+var LIVE = { key: '', map: null };
+function liveStock() {
+  if (!RF.data || !BC.jobs || !WHB) return null;
+  var key = [RF.at, BC.at, KD.snap, Object.keys(WSB).length, (RF.data.moves || []).length, WHB.at].join('|');
+  if (LIVE.key !== key) { var m = {}; refillRows().forEach(function (r) { m[r.code] = r; }); LIVE = { key: key, map: m, tried: LIVE.tried }; }
+  return LIVE.map;
+}
+function mapQtyHtml(loc, p) {
+  var cnt = locStockOf(loc, p.code), L = liveStock(), r = L && L[p.code];
+  if (!cnt && !r) return '';
+  var u = esc((cnt && cnt.unit) || (r && r.unit) || '');
+  return '<div class="q">' + (cnt ? '<span class="q-cnt">📦 นับ ' + fmtQ(cnt.qty) + '</span>' : '') +
+    (r ? '<span class="q-live ' + r.st + '">คงเหลือ <b>' + fmtQ(r.onhand) + '</b>' + (r.locs.length > 1 ? ' <small>(รวม ' + r.locs.length + ' ช่อง)</small>' : '') + '</span>' : '') + ' ' + u + '</div>';
+}
 function renderMap() {
+  if (apiUrl() && !RF.loading && (!RF.data || !BC.at || Date.now() - (RF.at || 0) > 120000) && Date.now() - (LIVE.tried || 0) > 60000) { LIVE.tried = Date.now(); setTimeout(function () { loadRefill(true); }, 0); }
   var lv = S.mapLv, n = LEVELS[lv] || 0, slots = '';
   for (var c = 1; c <= n; c++) {
     var loc = 'H9-L' + lv + '-' + ('0' + c).slice(-2), p = byLoc[loc];
     slots += p
-      ? '<button class="slot ' + lnCls(p) + (loc === S.mark ? ' on' : '') + '" data-i="' + p.i + '" id="s-' + loc + '"><div class="no">' + esc(p.short) + '</div><div class="c">' + esc(p.code) + '</div><div class="n">' + esc(p.name) + '</div>' + (locStockOf(loc, p.code) ? '<div class="q">📦 ' + fmtQ(locStockOf(loc, p.code).qty) + ' ' + esc(locStockOf(loc, p.code).unit || '') + '</div>' : '') + '</button>'
+      ? '<button class="slot ' + lnCls(p) + (loc === S.mark ? ' on' : '') + '" data-i="' + p.i + '" id="s-' + loc + '"><div class="no">' + esc(p.short) + '</div><div class="c">' + esc(p.code) + '</div><div class="n">' + esc(p.name) + '</div>' + mapQtyHtml(loc, p) + '</button>'
       : '<div class="slot empty"><div class="no">' + esc(loc.replace(/^H9-/, '')) + '</div><div class="n">ว่าง</div></div>';
   }
   var waiting = PARTS.filter(function (p) { return !p.loc; }).length;
@@ -2272,7 +2288,7 @@ function loadTagCount(force) {
     if (!j || !j.ok) throw new Error((j && j.error) || 'ตอบกลับผิดรูปแบบ');
     TAGC = j.data || {}; TAGC.at = Date.now(); tagcErr = ''; tagcLoading = null; jset('h9pl_tagcnt', TAGC);
     renderRefillIfActive();
-  }, function (e) { tagcLoading = null; tagcErr = /ไม่รู้จักคำสั่ง/.test(e.message || '') ? '' : 'ดึงยอดนับกอง Workshop (แอป PDA) ไม่ได้: ' + (e.message || e); });
+  }).catch(function (e) { tagcLoading = null; tagcErr = /ไม่รู้จักคำสั่ง/.test(e.message || '') ? '' : 'ดึงยอดนับกอง Workshop (แอป PDA) ไม่ได้: ' + (e.message || e); });
   return tagcLoading;
 }
 // ยอดนับกองของ Part (ใช้เมื่อรอบนับกองเริ่มไม่ห่างจากเวลานับช่องเกิน 3 วัน)
@@ -2280,6 +2296,33 @@ function tagCountOf(code, t0) {
   var g = TAGC && TAGC.parts && TAGC.parts[code]; if (!g || !t0) return null;
   var rs = rfTime(TAGC.round); if (!rs || Math.abs(rs - t0) > 3 * 86400000) return null;
   return g;
+}
+// ยอดคลัง H9 Assembly-Workshop (Kingdee) ณ เวลานับสต๊อก → รวมเป็นยอดตั้งต้น
+// ดึง snapshot ย้อนหลังจากประวัติไฟล์ OnHandSeed.js ใน GitHub (ซิงก์ทุก ~20 นาที) · 1 snapshot ต่อวันที่นับ (เวลานับล่าสุดของวันนั้น)
+var KD_REPO = 'somrudeebanthao09/OnHand-Inventory-Planner';
+var WSB = jget('h9pl_wsbase') || {};   // { 'YYYY-MM-DD': { until, snap, sha, ws: {code: qty} } }
+var wsbLoading = {}, wsbErr = '';
+function wsbDay(t) { return new Date(t + 7 * 3600000).toISOString().slice(0, 10); }
+function loadWsBase(stock) {
+  var need = {};
+  Object.keys(stock || {}).forEach(function (l) { var s = stock[l]; if (!s || !s.code) return; var t = rfTime(s.cat || s.at); if (!t) return; var d = wsbDay(t); need[d] = Math.max(need[d] || 0, t); });
+  return Promise.all(Object.keys(need).map(function (d) {
+    var until = need[d], c = WSB[d];
+    if ((c && c.until >= until) || wsbLoading[d]) return null;
+    wsbLoading[d] = true;
+    return fetch('https://api.github.com/repos/' + KD_REPO + '/commits?path=OnHandSeed.js&per_page=1&until=' + new Date(until).toISOString()).then(function (r) { if (!r.ok) throw new Error('GitHub ' + r.status); return r.json(); }).then(function (cs) {
+      var sha = cs && cs[0] && cs[0].sha; if (!sha) throw new Error('ไม่พบ snapshot');
+      return fetch('https://raw.githubusercontent.com/' + KD_REPO + '/' + sha + '/OnHandSeed.js').then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }).then(function (t) {
+        var o = JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1)), ws = {};
+        (o.inventory || []).forEach(function (r) {
+          if (r.warehouse !== KD_H9_WH) return;
+          var code = String(r.partCode || r.materialCode || '').trim().toUpperCase(), q = Number(r.onHandQty != null ? r.onHandQty : r.onHand) || 0;
+          if (code && q && byCode[code]) ws[code] = r3((ws[code] || 0) + q);
+        });
+        WSB[d] = { until: until, snap: o.snapshotAt || '', sha: sha, ws: ws }; wsbErr = ''; jset('h9pl_wsbase', WSB);
+      });
+    }).then(function () { wsbLoading[d] = false; renderRefillIfActive(); }, function (e) { wsbLoading[d] = false; wsbErr = 'ดึงยอด Workshop ณ วันนับไม่ได้: ' + (e.message || e); });
+  }));
 }
 var npFillHook = null; // ฟอร์มแจ้ง Part ใหม่ที่เปิดอยู่ → เติมชื่อใหม่เมื่อยอด Kingdee โหลดเสร็จ
 function kdRefresh() {
@@ -3483,6 +3526,7 @@ function loadRefill(force) {
 }
 setInterval(function () { if ((S.tab === 'refill' || S.tab === 'board') && !document.hidden) loadRefill(true); }, 120000);   // อัปเดตทุก 2 นาทีระหว่างเปิดหน้า
 function renderRefillIfActive() {
+  if (S.tab === 'map') { if ($('modal').classList.contains('hidden')) { var y = window.scrollY; renderMap(); window.scrollTo(0, y); } return; }
   if (S.tab === 'board') { if ($('modal').classList.contains('hidden')) renderBoard(); return; }
   if (S.tab === 'refill' && $('modal').classList.contains('hidden') && !(document.activeElement && document.activeElement.id === 'rfQ')) renderRefill();
 }
