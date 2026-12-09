@@ -752,3 +752,6 @@ body.tv-on { overflow: hidden; }
 .slot .q .q-live.plan { color: #b45309; }
 .slot .q .q-live.low { color: var(--red); }
 .slot .q small { font-weight: 400; }
+.rf-jobs { margin: 8px 0; }
+.rf-jt-h { margin-top: 8px; font-size: 14px; }
+.rf-jt td, .rf-jt th { font-size: 13px; padding: 5px 6px; }
