@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261209-0132'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261209-0515'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3801,7 +3801,7 @@ function usRange() {
 function loadUsage() {
   if (US.loading) return;
   US.loading = true; renderUsageIfActive();
-  Promise.all([loadBarcodeLog(), loadWh().catch(function () {}), KD_NAMES ? null : loadKd(false)]).then(function () { US.loading = false; renderUsageIfActive(); }, function () { US.loading = false; renderUsageIfActive(); });
+  Promise.all([loadBarcodeLog(), loadWh().catch(function () {}), KD_NAMES ? null : loadKd(false), apiUrl() ? loadRefill(false) : null]).then(function () { US.loading = false; renderUsageIfActive(); }, function () { US.loading = false; renderUsageIfActive(); });
 }
 function renderUsageIfActive() { if (S.tab === 'usage' && $('modal').classList.contains('hidden') && !(document.activeElement && document.activeElement.id === 'usQ')) renderUsage(); }
 setInterval(function () { if (S.tab === 'usage' && !document.hidden) loadUsage(); }, 120000);
@@ -3822,13 +3822,23 @@ function usCompute() {
       x.qty += per[c] * n; x.by[g.model] = (x.by[g.model] || 0) + per[c] * n;
     });
   });
+  // เติมเข้าไลน์ในช่วงเดียวกัน: Kingdee โอนเข้า 线边库 (kdin) และ WH บันทึกในแอป (refill)
+  var kdTot = 0;
+  ((RF.data && RF.data.moves) || []).forEach(function (m) {
+    if (m.type !== 'kdin' && m.type !== 'refill') return;
+    var t = rfTime(m.at); if (t < R[0] || t >= R[1]) return;
+    if (!byCode[m.code] && !parts[m.code]) return;
+    if (US.line !== 'all') { var pp = (byCode[m.code] || [])[0]; if (!pp || String(pp.line) !== String(US.line)) return; }
+    var x = parts[m.code] = parts[m.code] || { code: m.code, qty: 0, by: {} };
+    if (m.type === 'kdin') { x.kd = (x.kd || 0) + m.qty; kdTot += m.qty; } else x.app = (x.app || 0) + m.qty;
+  });
   var list = Object.keys(parts).map(function (c) {
-    var x = parts[c], p = (byCode[c] || [])[0] || null; x.qty = r3(x.qty); x.p = p;
+    var x = parts[c], p = (byCode[c] || [])[0] || null; x.qty = r3(x.qty); x.p = p; x.kd = r3(x.kd || 0); x.app = r3(x.app || 0); x.diff = r3(x.kd - x.qty);
     x.name = p ? p.name : extraName(c); x.loc = p && p.loc ? p.loc : ''; x.unit = p ? partUnit(p) : (KD_NAMES && KD_NAMES[c] ? normUnit(KD_NAMES[c][2]) : '');
     return x;
   }).sort(function (a, b) { return b.qty - a.qty; });
   jobs.sort(function (a, b) { return b.last - a.last; });
-  return { R: R, parts: list, jobs: jobs, noBom: noBom, lines: Object.keys(lines).sort(), units: units };
+  return { R: R, parts: list, jobs: jobs, noBom: noBom, lines: Object.keys(lines).sort(), units: units, kdTot: r3(kdTot), hasMoves: !!(RF.data && RF.data.moves) };
 }
 function renderUsage() {
   if (!BC.jobs && !BC.loading && !US.loading && !BC.err) setTimeout(loadUsage, 0);
@@ -3848,7 +3858,9 @@ function renderUsage() {
       '<div class="bd-k ok"><b>' + C.units.toLocaleString() + '</b>ผลิตได้ (ตัว · สแกน OK)</div>' +
       '<div class="bd-k plan"><b>' + C.jobs.length + '</b>Job / Model</div>' +
       '<div class="bd-k kd"><b>' + C.parts.length + '</b>รายการ Part ที่ใช้</div>' +
-      '<div class="bd-k low"><b>' + r3(C.parts.reduce(function (t, x) { return t + x.qty; }, 0)).toLocaleString() + '</b>ใช้ไปรวม (ทุกหน่วย)</div></div>' +
+      '<div class="bd-k low"><b>' + r3(C.parts.reduce(function (t, x) { return t + x.qty; }, 0)).toLocaleString() + '</b>ใช้ไปรวม (ทุกหน่วย)</div>' +
+      '<div class="bd-k ok"><b>' + C.kdTot.toLocaleString() + '</b>Kingdee เติมเข้า 线边库 (รวม)</div></div>' +
+    (C.hasMoves ? '' : '<div class="msg warn small">ยังโหลดยอดเติมจาก Google Sheet ไม่ได้ — คอลัมน์ Kingdee เติมจะว่าง</div>') +
     (nb.length ? '<div class="msg warn small">⚠ ไม่พบ BOM ของ ' + nb.map(function (m) { return esc(m) + ' (' + C.noBom[m] + ' ตัว)'; }).join(', ') + ' — ยังไม่นับ Part ของ Model นี้</div>' : '') +
     '<div class="seg rf-seg"><button data-usv="part"' + (US.view !== 'job' ? ' class="active"' : '') + '>📦 ราย Part</button><button data-usv="job"' + (US.view === 'job' ? ' class="active"' : '') + '>🧾 ราย Job</button></div>' +
     (US.view === 'job' ?
@@ -3856,13 +3868,15 @@ function renderUsage() {
         return '<tr><td>' + esc(j.job || '-') + '</td><td>' + esc(j.model) + (j.bom ? '' : ' <span class="small" style="color:var(--red)">ไม่มี BOM</span>') + '</td><td>' + esc(j.line || '-') + '</td><td class="n"><b>' + j.n.toLocaleString() + '</b></td><td class="small">' + esc(fmtTime(j.first)) + ' – ' + esc(fmtTime(j.last).slice(-5)) + '</td></tr>'; }).join('') + '</table>'
         : '<div class="muted">ไม่มียอดผลิตในช่วงนี้</div>') :
       '<input id="usQ" class="ed-note" type="search" placeholder="ค้นหา รหัส / ชื่อ / ช่อง" value="' + esc(US.q || '') + '">' +
-      (parts.length ? '<table class="us-t"><tr><th>ช่อง</th><th>Part</th><th class="n">ใช้ไป</th></tr>' + parts.map(function (x) {
+      (parts.length ? '<table class="us-t"><tr><th>ช่อง</th><th>Part</th><th class="n">ใช้ไป</th><th class="n">Kingdee เติม</th><th class="n">ต่าง</th></tr>' + parts.map(function (x) {
         var by = Object.keys(x.by).sort(function (a, b) { return x.by[b] - x.by[a]; });
         return '<tr><td><span class="pk-loc">' + esc(x.loc ? shortLoc(x.loc) : '–') + '</span></td><td><b>' + esc(x.code) + '</b> <span class="small">' + esc(x.name) + '</span>' +
           (by.length ? '<div class="small muted">' + by.map(function (m) { return esc(m) + ' ' + esc(fmtQ(x.by[m])); }).join(' · ') + '</div>' : '') + '</td>' +
-          '<td class="n"><b>' + esc(fmtQ(x.qty)) + '</b> <small>' + esc(x.unit) + '</small></td></tr>'; }).join('') + '</table>'
+          '<td class="n"><b>' + esc(fmtQ(x.qty)) + '</b> <small>' + esc(x.unit) + '</small></td>' +
+          '<td class="n">' + (x.kd ? '<b>' + esc(fmtQ(x.kd)) + '</b>' : '<span class="muted">0</span>') + (x.app ? '<div class="small muted">แอป ' + esc(fmtQ(x.app)) + '</div>' : '') + '</td>' +
+          '<td class="n ' + (x.diff < 0 ? 'us-neg' : x.diff > 0 ? 'us-pos' : '') + '">' + (x.diff > 0 ? '+' : '') + esc(fmtQ(x.diff)) + '</td></tr>'; }).join('') + '</table>'
         : '<div class="muted">' + (C.units ? 'ไม่พบ Part' : 'ไม่มียอดผลิตในช่วงนี้') + '</div>')) +
-    '<div class="small muted" style="margin-top:8px">คำนวณจาก: จำนวนที่สแกน OK ในระบบ Barcode (Job-order-tracking) × จำนวนต่อชิ้นใน BOM</div>' +
+    '<div class="small muted" style="margin-top:8px">ใช้ไป = จำนวนที่สแกน OK ในระบบ Barcode (Job-order-tracking) × จำนวนต่อชิ้นใน BOM · Kingdee เติม = ยอดใน H9组装-线边库 ที่เพิ่มขึ้นระหว่างรอบซิงก์ (โอนเข้า) · ต่าง = Kingdee เติม − ใช้ไป (ติดลบ = เติมน้อยกว่าที่ใช้)</div>' +
   '</div>';
   function save() { var o = {}; ['p', 'from', 'to', 'line', 'view', 'q'].forEach(function (k) { o[k] = US[k]; }); jset('h9pl_usage', o); }
   Array.prototype.forEach.call(document.querySelectorAll('[data-usp]'), function (b) { b.onclick = function () { US.p = b.getAttribute('data-usp'); save(); renderUsage(); }; });
@@ -3872,13 +3886,13 @@ function renderUsage() {
   if ($('usQ')) $('usQ').oninput = function () { US.q = this.value; save(); var pos = this.selectionStart; renderUsage(); var i = $('usQ'); i.focus(); try { i.setSelectionRange(pos, pos); } catch (e) { /* */ } };
   $('usRe').onclick = function () { BC.at = 0; loadUsage(); };
   $('usXl').onclick = function () {
-    var s1 = [['Location', 'รหัส Part', 'ชื่อ Part', 'ใช้ไป', 'หน่วย', 'แยกตาม Model']];
-    C.parts.forEach(function (x) { s1.push([x.loc ? shortLoc(x.loc) : '', x.code, x.name, x.qty, x.unit, Object.keys(x.by).map(function (m) { return m + ' ' + fmtQ(x.by[m]); }).join(', ')]); });
+    var s1 = [['Location', 'รหัส Part', 'ชื่อ Part', 'ใช้ไป', 'Kingdee เติม (โอนเข้า 线边库)', 'WH บันทึกเติมในแอป', 'ต่าง (Kingdee เติม − ใช้ไป)', 'หน่วย', 'แยกตาม Model']];
+    C.parts.forEach(function (x) { s1.push([x.loc ? shortLoc(x.loc) : '', x.code, x.name, x.qty, x.kd, x.app, x.diff, x.unit, Object.keys(x.by).map(function (m) { return m + ' ' + fmtQ(x.by[m]); }).join(', ')]); });
     var s2 = [['Job', 'Model', 'Line', 'ผลิต (ตัว)', 'เริ่ม', 'ล่าสุด', 'มี BOM']];
     C.jobs.forEach(function (j) { s2.push([j.job, j.model, j.line, j.n, fmtTime(j.first), fmtTime(j.last), j.bom ? 'มี' : 'ไม่มี']); });
-    var s3 = [['หัวข้อ', 'ค่า'], ['ช่วงเวลา', rangeTxt], ['Line', US.line === 'all' ? 'ทุก Line' : 'Line ' + US.line], ['ผลิตได้ (ตัว)', C.units], ['รายการ Part', C.parts.length], ['Export เมื่อ', fmtTime(Date.now())], ['ที่มา', 'สแกน OK (Barcode) × BOM']];
+    var s3 = [['หัวข้อ', 'ค่า'], ['ช่วงเวลา', rangeTxt], ['Line', US.line === 'all' ? 'ทุก Line' : 'Line ' + US.line], ['ผลิตได้ (ตัว)', C.units], ['รายการ Part', C.parts.length], ['Kingdee เติมรวม', C.kdTot], ['Export เมื่อ', fmtTime(Date.now())], ['ที่มา', 'สแกน OK (Barcode) × BOM']];
     downloadBlob('H9-part-usage-' + usYmd(C.R[0]) + (usYmd(C.R[1] - 1) !== usYmd(C.R[0]) ? '_' + usYmd(C.R[1] - 1) : '') + '.xlsx', xlsxBlob([
-      { name: 'ราย Part', rows: s1, widths: [10, 14, 36, 10, 7, 50] }, { name: 'ราย Job', rows: s2, widths: [20, 20, 6, 10, 12, 12, 8] }, { name: 'สรุป', rows: s3, widths: [16, 30] }]));
+      { name: 'ราย Part', rows: s1, widths: [10, 14, 36, 10, 14, 12, 14, 7, 50] }, { name: 'ราย Job', rows: s2, widths: [20, 20, 6, 10, 12, 12, 8] }, { name: 'สรุป', rows: s3, widths: [16, 30] }]));
   };
 }
 
