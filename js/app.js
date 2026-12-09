@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261209-0628'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261209-0646'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3630,6 +3630,9 @@ function rfJobsHtml(r) {
   return '<div class="rf-jobs">' + tbl(st, '▶️ จอง (Job เริ่มแล้ว)', r.resv) + tbl(wt, '⏸ รอเริ่ม (ยังไม่นับในจอง)', r.wait) +
     '<div class="small muted">ยอด = ต่อตัว (BOM) × เหลือ (แผน − ผลิตแล้ว) · "เริ่มแล้ว" = มีสแกนบาร์โค้ดหรือเบิกพาร์ทของ Job แล้ว · Job ที่ปิดแล้ว/ผลิตครบไม่นับ</div></div>';
 }
+// รหัสสเปก (Spec) ของ Part: จากผัง หรือจาก Kingdee
+function partSpec(code, p) { var n = KD_NAMES && KD_NAMES[code]; return (p && p.spec) || (n && n[1]) || ''; }
+function specTag(code, p) { var sp = partSpec(code, p); return sp ? ' <span class="spec-tag">' + esc(sp) + '</span>' : ''; }
 function rfBaseTxt(r) {
   if (r.wsSrc === 'tag') return 'นับ ' + fmtQ(r.cnt) + ' + กอง Workshop (นับ ' + Object.keys(r.wsPiles || {}).length + ' กอง) ' + fmtQ(r.ws) + ' = ' + fmtQ(r.base);
   return 'นับ ' + fmtQ(r.cnt) + (r.ws ? ' + Workshop ' + fmtQ(r.ws) + ' = ' + fmtQ(r.base) : '');
@@ -3642,7 +3645,7 @@ function refillRowHtml(r) {
   return '<div class="rf-row ' + r.st + '" data-rf="' + esc(r.code) + '">' +
     '<div class="rf-top">' + r.locs.map(function (l) { return '<span class="pk-loc">' + esc(shortLoc(l)) + '</span>'; }).join('') +
       '<span class="rf-st">' + stl + '</span>' + (r.fill ? '<span class="rf-fill">เติม ' + esc(fmtQ(r.fill)) + ' <small>' + esc(r.unit) + (r.packs ? ' (' + esc(rfPackTxt(r)) + ')' : '') + '</small></span>' : '') + '</div>' +
-    '<div class="rf-mid">' + (r.p ? imgTag(partImgId(r.p), 120, 'pk-img') : '') + '<div><b>' + esc(r.code) + '</b> · ' + esc(name) +
+    '<div class="rf-mid">' + (r.p ? imgTag(partImgId(r.p), 120, 'pk-img') : '') + '<div><b>' + esc(r.code) + '</b>' + specTag(r.code, r.p) + ' · ' + esc(name) +
       '<div class="rf-nums"><span>คงเหลือ <b>' + esc(fmtQ(r.onhand)) + '</b></span>' +
         '<span>จอง <b>' + esc(fmtQ(r.resv)) + '</b></span>' +
         '<span>คาดการณ์ <b class="' + (r.proj < 0 ? 'neg' : '') + '">' + esc(fmtQ(r.proj)) + '</b></span>' +
@@ -3660,7 +3663,7 @@ function renderRefill() {
   var list = rows.filter(function (r) {
     if (f === 'need' && r.st === 'ok') return false;
     if (f === 'nomin' && r.min != null) return false;
-    return !q || (r.code + ' ' + (r.p ? r.p.name + ' ' + r.p.spec : '') + ' ' + r.locs.join(' ')).toUpperCase().indexOf(q) >= 0;
+    return !q || (r.code + ' ' + (r.p ? r.p.name : '') + ' ' + partSpec(r.code, r.p) + ' ' + r.locs.join(' ')).toUpperCase().indexOf(q) >= 0;
   });
   var nomin = rows.filter(function (r) { return r.min == null; }).length;
   $('main').innerHTML = '<div class="set-head"><b>🚚 เติมพาร์ท (Warehouse)</b><button class="btn sm" id="rfRe">🔄</button></div>' +
@@ -3716,7 +3719,7 @@ function bdCardHtml(r) {
     '<div class="bd-ct">' + (r.locs.length ? r.locs.map(function (l) { return '<span class="bd-loc">' + esc(shortLoc(l)) + '</span>'; }).join('') : '<span class="bd-loc">–</span>') +
       (BD.fresh[r.code] ? '<span class="bd-new">🆕 ใหม่</span>' : '') +
       (r.fill ? '<span class="bd-fill">เติม <b>' + esc(fmtQ(r.fill)) + '</b><small>' + esc(r.unit) + '</small>' + (r.packs ? '<em class="bd-pk">📦 ' + esc(rfPackTxt(r)) + '</em>' : '') + '</span>' : '<span class="bd-ok">พอ</span>') + '</div>' +
-    '<div class="bd-cm">' + (r.p ? imgTag(partImgId(r.p), 120, 'bd-img') : '') + '<div><b>' + esc(r.code) + '</b><div class="small">' + esc(name) + '</div>' +
+    '<div class="bd-cm">' + (r.p ? imgTag(partImgId(r.p), 120, 'bd-img') : '') + '<div><b>' + esc(r.code) + '</b>' + specTag(r.code, r.p) + '<div class="small">' + esc(name) + '</div>' +
       (r.p && r.p.line ? '<div class="small muted">Line ' + esc(r.p.line) + '</div>' : '') + '</div></div>' +
     (pct != null ? '<div class="bd-bar"><i style="width:' + pct + '%"></i></div>' : '') +
     '<div class="bd-nums"><span>คงเหลือ<b>' + esc(fmtQ(r.onhand)) + '</b></span><span>จอง<b>' + esc(fmtQ(r.resv)) + '</b></span>' +
@@ -3851,7 +3854,7 @@ function openRefillItem(r) {
   if (BD.tv) return;   // โหมดทีวี: ไม่เปิดหน้าต่างให้กด
   if (!r) return;
   var y = window.scrollY;
-  openModal('<h3>🚚 ' + esc(r.code) + '</h3><div>' + esc(r.p ? r.p.name : extraName(r.code)) + ' · ' + r.locs.map(shortLoc).join(', ') + '</div>' +
+  openModal('<h3>🚚 ' + esc(r.code) + specTag(r.code, r.p) + '</h3><div>' + esc(r.p ? r.p.name : extraName(r.code)) + ' · ' + r.locs.map(shortLoc).join(', ') + '</div>' +
     '<div class="rf-nums"><span>คงเหลือ <b>' + esc(fmtQ(r.onhand)) + '</b></span><span>จอง <b>' + esc(fmtQ(r.resv)) + '</b></span><span>คาดการณ์ <b>' + esc(fmtQ(r.proj)) + '</b></span><span>รอเริ่ม <b>' + esc(fmtQ(r.wait)) + '</b></span></div>' +
     '<div class="small muted">คาดการณ์ = คงเหลือ − จอง → ยอดที่จะเหลือในช่อง เมื่อ Job ที่เริ่มแล้วผลิตครบแผน (ติดลบ = ของไม่พอ)</div>' +
     '<div class="small muted">' + esc(rfBaseTxt(r)) + ' (' + esc(fmtTime(r.t0)) + ') − ใช้จริง ' + esc(fmtQ(r.used)) + ' + เติม ' + esc(rfRefillTxt(r)) + (r.adj ? ' · ปรับ ' + esc(fmtQ(r.adj)) : '') + (r.kd != null ? ' · Kingdee ช่องนี้ ' + esc(kdFmt(r.kd)) : '') + '</div>' +
@@ -3983,7 +3986,7 @@ function usCompute() {
 function renderUsage() {
   if (!BC.jobs && !BC.loading && !US.loading && !BC.err) setTimeout(loadUsage, 0);
   var C = usCompute(), q = String(US.q || '').trim().toUpperCase();
-  var parts = q ? C.parts.filter(function (x) { return (x.code + ' ' + x.name + ' ' + shortLoc(x.loc)).toUpperCase().indexOf(q) >= 0; }) : C.parts;
+  var parts = q ? C.parts.filter(function (x) { return (x.code + ' ' + x.name + ' ' + partSpec(x.code, x.p) + ' ' + shortLoc(x.loc)).toUpperCase().indexOf(q) >= 0; }) : C.parts;
   var lbl = { today: 'วันนี้', yday: 'เมื่อวาน', '7d': '7 วัน', month: 'เดือนนี้', custom: 'เลือกวัน' };
   var rangeTxt = usYmd(C.R[0]) === usYmd(C.R[1] - 1) ? usYmd(C.R[0]) : usYmd(C.R[0]) + ' ถึง ' + usYmd(C.R[1] - 1);
   var nb = Object.keys(C.noBom);
@@ -4010,7 +4013,7 @@ function renderUsage() {
       '<input id="usQ" class="ed-note" type="search" placeholder="ค้นหา รหัส / ชื่อ / ช่อง" value="' + esc(US.q || '') + '">' +
       (parts.length ? '<table class="us-t"><tr><th>ช่อง</th><th>Part</th><th class="n">ใช้ไป</th><th class="n">Kingdee เติม</th><th class="n">ต่าง</th></tr>' + parts.map(function (x) {
         var by = Object.keys(x.by).sort(function (a, b) { return x.by[b] - x.by[a]; });
-        return '<tr><td><span class="pk-loc">' + esc(x.loc ? shortLoc(x.loc) : '–') + '</span></td><td><b>' + esc(x.code) + '</b> <span class="small">' + esc(x.name) + '</span>' +
+        return '<tr><td><span class="pk-loc">' + esc(x.loc ? shortLoc(x.loc) : '–') + '</span></td><td><b>' + esc(x.code) + '</b>' + specTag(x.code, x.p) + ' <span class="small">' + esc(x.name) + '</span>' +
           (by.length ? '<div class="small muted">' + by.map(function (m) { return esc(m) + ' ' + esc(fmtQ(x.by[m])); }).join(' · ') + '</div>' : '') + '</td>' +
           '<td class="n"><b>' + esc(fmtQ(x.qty)) + '</b> <small>' + esc(x.unit) + '</small></td>' +
           '<td class="n">' + (x.kd ? '<b>' + esc(fmtQ(x.kd)) + '</b>' : '<span class="muted">0</span>') + (x.app ? '<div class="small muted">แอป ' + esc(fmtQ(x.app)) + '</div>' : '') + '</td>' +
@@ -4026,13 +4029,13 @@ function renderUsage() {
   if ($('usQ')) $('usQ').oninput = function () { US.q = this.value; save(); var pos = this.selectionStart; renderUsage(); var i = $('usQ'); i.focus(); try { i.setSelectionRange(pos, pos); } catch (e) { /* */ } };
   $('usRe').onclick = function () { BC.at = 0; loadUsage(); };
   $('usXl').onclick = function () {
-    var s1 = [['Location', 'รหัส Part', 'ชื่อ Part', 'ใช้ไป', 'Kingdee เติม (โอนเข้า 线边库)', 'WH บันทึกเติมในแอป', 'ต่าง (Kingdee เติม − ใช้ไป)', 'หน่วย', 'แยกตาม Model']];
-    C.parts.forEach(function (x) { s1.push([x.loc ? shortLoc(x.loc) : '', x.code, x.name, x.qty, x.kd, x.app, x.diff, x.unit, Object.keys(x.by).map(function (m) { return m + ' ' + fmtQ(x.by[m]); }).join(', ')]); });
+    var s1 = [['Location', 'รหัส Part', 'Spec', 'ชื่อ Part', 'ใช้ไป', 'Kingdee เติม (โอนเข้า 线边库)', 'WH บันทึกเติมในแอป', 'ต่าง (Kingdee เติม − ใช้ไป)', 'หน่วย', 'แยกตาม Model']];
+    C.parts.forEach(function (x) { s1.push([x.loc ? shortLoc(x.loc) : '', x.code, partSpec(x.code, x.p), x.name, x.qty, x.kd, x.app, x.diff, x.unit, Object.keys(x.by).map(function (m) { return m + ' ' + fmtQ(x.by[m]); }).join(', ')]); });
     var s2 = [['Job', 'Model', 'Line', 'ผลิต (ตัว)', 'เริ่ม', 'ล่าสุด', 'มี BOM']];
     C.jobs.forEach(function (j) { s2.push([j.job, j.model, j.line, j.n, fmtTime(j.first), fmtTime(j.last), j.bom ? 'มี' : 'ไม่มี']); });
     var s3 = [['หัวข้อ', 'ค่า'], ['ช่วงเวลา', rangeTxt], ['Line', US.line === 'all' ? 'ทุก Line' : 'Line ' + US.line], ['ผลิตได้ (ตัว)', C.units], ['รายการ Part', C.parts.length], ['Kingdee เติมรวม', C.kdTot], ['Export เมื่อ', fmtTime(Date.now())], ['ที่มา', 'สแกน OK (Barcode) × BOM']];
     downloadBlob('H9-part-usage-' + usYmd(C.R[0]) + (usYmd(C.R[1] - 1) !== usYmd(C.R[0]) ? '_' + usYmd(C.R[1] - 1) : '') + '.xlsx', xlsxBlob([
-      { name: 'ราย Part', rows: s1, widths: [10, 14, 36, 10, 14, 12, 14, 7, 50] }, { name: 'ราย Job', rows: s2, widths: [20, 20, 6, 10, 12, 12, 8] }, { name: 'สรุป', rows: s3, widths: [16, 30] }]));
+      { name: 'ราย Part', rows: s1, widths: [10, 14, 16, 36, 10, 14, 12, 14, 7, 50] }, { name: 'ราย Job', rows: s2, widths: [20, 20, 6, 10, 12, 12, 8] }, { name: 'สรุป', rows: s3, widths: [16, 30] }]));
   };
 }
 

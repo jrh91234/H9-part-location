@@ -755,3 +755,5 @@ body.tv-on { overflow: hidden; }
 .rf-jobs { margin: 8px 0; }
 .rf-jt-h { margin-top: 8px; font-size: 14px; }
 .rf-jt td, .rf-jt th { font-size: 13px; padding: 5px 6px; }
+.spec-tag { display: inline-block; font-size: 12px; font-weight: 600; color: #1d4ed8; background: #e8effd; border-radius: 6px; padding: 1px 6px; margin-left: 4px; vertical-align: middle; }
+.bdtv .spec-tag { font-size: clamp(12px, 1vw, 20px); }
