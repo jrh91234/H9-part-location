@@ -32,7 +32,7 @@ const STK_MOVE_HEADERS = ['at', 'type', 'part_code', 'qty', 'location', 'by', 'n
 const MINMAX_SHEET = 'StockMinMax'; // จุดสั่งเติม Min / Max ต่อ Part
 const MINMAX_HEADERS = ['part_code', 'min', 'max', 'updated_by', 'updated_at'];
 const KDLINE_SHEET = 'KdLineLast';   // ยอด Kingdee ใน H9组装-线边库 รอบล่าสุดต่อ Part — ยอดเพิ่ม = WH โอนเข้า (บันทึกเป็น StockMoves type kdin)
-const KDLINE_HEADERS = ['part_code', 'qty', 'snapshot_at'];
+const KDLINE_HEADERS = ['part_code', 'qty', 'snapshot_at', 'workshop_qty'];
 const PACK_SHEET = 'StockPacks';   // แก้ Packing เอง (ชิ้น/กล่อง หรือ ชิ้น/ถุง) — ใหม่กว่าการนับ = ใช้ค่านี้
 const PACK_HEADERS = ['part_code', 'per_pack', 'updated_by', 'updated_at'];
 const TZ = 'Asia/Bangkok';
@@ -1115,8 +1115,8 @@ function readPackEdits_() {
 }
 /** หน้าเว็บส่งยอด Kingdee ใน 线边库 (ต่อ Part) ของรอบ snapshot ใหม่ → ยอดที่เพิ่มจากรอบก่อน = WH โอนเข้า
  *  Part ที่ไม่เคยเห็นมาก่อน = ตั้งต้น (ไม่นับเป็นโอนเข้า) · คืน moves ทั้งหมด */
-function syncKdLine(by, snap, sums) {
-  snap = String(snap || ''); sums = sums || {};
+function syncKdLine(by, snap, sums, ws) {
+  snap = String(snap || ''); sums = sums || {}; const hasWs = !!ws; ws = ws || {};
   const t = new Date(snap);
   if (!snap || isNaN(t)) throw new Error('snapshot ไม่ถูกต้อง');
   const lock = LockService.getScriptLock();
@@ -1124,18 +1124,22 @@ function syncKdLine(by, snap, sums) {
   try {
     const props = PropertiesService.getScriptProperties(), last = props.getProperty('KDLINE_SNAP') || '';
     if (last && new Date(last) >= t) return readMoves_();   // รอบนี้ (หรือใหม่กว่า) บันทึกไปแล้ว
-    const sh = sheetWith_(KDLINE_SHEET, KDLINE_HEADERS), n = sh.getLastRow() - 1, prev = {};
-    if (n > 0) sh.getRange(2, 1, n, 3).getValues().forEach(function (r) { const c = String(r[0]).trim(); if (c) prev[c] = Number(r[1]) || 0; });
+    const sh = sheetWith_(KDLINE_SHEET, KDLINE_HEADERS), n = sh.getLastRow() - 1, prev = {}, prevWs = {};
+    if (sh.getRange(1, 4).getValue() !== 'workshop_qty') sh.getRange(1, 1, 1, KDLINE_HEADERS.length).setValues([KDLINE_HEADERS]);
+    if (n > 0) sh.getRange(2, 1, n, 4).getValues().forEach(function (r) { const c = String(r[0]).trim(); if (c) { prev[c] = Number(r[1]) || 0; if (r[3] !== '') prevWs[c] = Number(r[3]) || 0; } });
     const at = Utilities.formatDate(t, TZ, "yyyy-MM-dd'T'HH:mm:ss"), moves = [], rows = [];
-    Object.keys(prev).forEach(function (c) { if (!(c in sums)) sums[c] = prev[c]; });   // Part ที่ไม่ได้ส่งมา = คงเดิม
+    Object.keys(prev).forEach(function (c) { if (!(c in sums)) sums[c] = prev[c]; if (!(c in ws) && c in prevWs) ws[c] = prevWs[c]; });   // Part ที่ไม่ได้ส่งมา = คงเดิม
     Object.keys(sums).forEach(function (k) {
       const c = cleanId_(k, 40).toUpperCase(), q = Math.round((Number(sums[k]) || 0) * 1000) / 1000;
       if (!c) return;
-      rows.push([c, q, at]);
-      if (last && c in prev && q - prev[c] > 1e-6) moves.push([at, 'kdin', c, Math.round((q - prev[c]) * 1000) / 1000, '', 'Kingdee', 'โอนเข้า H9组装-线边库 ' + prev[c] + ' → ' + q]);
+      const w = hasWs && k in ws ? Math.round((Number(ws[k]) || 0) * 1000) / 1000 : (c in prevWs ? prevWs[c] : '');
+      rows.push([c, q, at, w]);
+      // ย้ายจาก H9 Workshop → 线边库 (Workshop ลด) ไม่ใช่ของเข้าใหม่ — หักออก (ยอด Workshop รวมในยอดตั้งต้นแล้ว)
+      const wsDec = w !== '' && c in prevWs ? Math.max(0, prevWs[c] - w) : 0, inc = c in prev ? q - prev[c] - wsDec : 0;
+      if (last && c in prev && inc > 1e-6) moves.push([at, 'kdin', c, Math.round(inc * 1000) / 1000, '', 'Kingdee', 'โอนเข้า H9组装-线边库 ' + prev[c] + ' → ' + q + (wsDec ? ' (หักย้ายจาก Workshop ' + wsDec + ')' : '')]);
     });
-    if (n > 0) sh.getRange(2, 1, n, 3).clearContent();
-    if (rows.length) sh.getRange(2, 1, rows.length, 3).setValues(rows);
+    if (n > 0) sh.getRange(2, 1, n, 4).clearContent();
+    if (rows.length) sh.getRange(2, 1, rows.length, 4).setValues(rows);
     if (moves.length) { const ms = sheetWith_(STK_MOVE_SHEET, STK_MOVE_HEADERS); ms.getRange(ms.getLastRow() + 1, 1, moves.length, STK_MOVE_HEADERS.length).setValues(moves); }
     props.setProperty('KDLINE_SNAP', snap);
     return readMoves_();
