@@ -744,3 +744,5 @@ body.tv-on { overflow: hidden; }
 .us-dates { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
 .us-dates input { padding: 6px 8px; border: 1px solid #cfd6e0; border-radius: 8px; }
 .us-t .pk-loc { white-space: nowrap; }
+.us-t .us-neg { color: var(--red); font-weight: 700; }
+.us-t .us-pos { color: var(--green); font-weight: 700; }
