@@ -2297,6 +2297,33 @@ function tagCountOf(code, t0) {
   var rs = rfTime(TAGC.round); if (!rs || Math.abs(rs - t0) > 3 * 86400000) return null;
   return g;
 }
+// ยอดคลัง H9 Assembly-Workshop (Kingdee) ณ เวลานับสต๊อก → รวมเป็นยอดตั้งต้น
+// ดึง snapshot ย้อนหลังจากประวัติไฟล์ OnHandSeed.js ใน GitHub (ซิงก์ทุก ~20 นาที) · 1 snapshot ต่อวันที่นับ (เวลานับล่าสุดของวันนั้น)
+var KD_REPO = 'somrudeebanthao09/OnHand-Inventory-Planner';
+var WSB = jget('h9pl_wsbase') || {};   // { 'YYYY-MM-DD': { until, snap, sha, ws: {code: qty} } }
+var wsbLoading = {}, wsbErr = '';
+function wsbDay(t) { return new Date(t + 7 * 3600000).toISOString().slice(0, 10); }
+function loadWsBase(stock) {
+  var need = {};
+  Object.keys(stock || {}).forEach(function (l) { var s = stock[l]; if (!s || !s.code) return; var t = rfTime(s.cat || s.at); if (!t) return; var d = wsbDay(t); need[d] = Math.max(need[d] || 0, t); });
+  return Promise.all(Object.keys(need).map(function (d) {
+    var until = need[d], c = WSB[d];
+    if ((c && c.until >= until) || wsbLoading[d]) return null;
+    wsbLoading[d] = true;
+    return fetch('https://api.github.com/repos/' + KD_REPO + '/commits?path=OnHandSeed.js&per_page=1&until=' + new Date(until).toISOString()).then(function (r) { if (!r.ok) throw new Error('GitHub ' + r.status); return r.json(); }).then(function (cs) {
+      var sha = cs && cs[0] && cs[0].sha; if (!sha) throw new Error('ไม่พบ snapshot');
+      return fetch('https://raw.githubusercontent.com/' + KD_REPO + '/' + sha + '/OnHandSeed.js').then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }).then(function (t) {
+        var o = JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1)), ws = {};
+        (o.inventory || []).forEach(function (r) {
+          if (r.warehouse !== KD_H9_WH) return;
+          var code = String(r.partCode || r.materialCode || '').trim().toUpperCase(), q = Number(r.onHandQty != null ? r.onHandQty : r.onHand) || 0;
+          if (code && q && byCode[code]) ws[code] = r3((ws[code] || 0) + q);
+        });
+        WSB[d] = { until: until, snap: o.snapshotAt || '', sha: sha, ws: ws }; wsbErr = ''; jset('h9pl_wsbase', WSB);
+      });
+    }).then(function () { wsbLoading[d] = false; renderRefillIfActive(); }, function (e) { wsbLoading[d] = false; wsbErr = 'ดึงยอด Workshop ณ วันนับไม่ได้: ' + (e.message || e); });
+  }));
+}
 var npFillHook = null; // ฟอร์มแจ้ง Part ใหม่ที่เปิดอยู่ → เติมชื่อใหม่เมื่อยอด Kingdee โหลดเสร็จ
 function kdRefresh() {
   if (npFillHook && $('npCode')) npFillHook();
