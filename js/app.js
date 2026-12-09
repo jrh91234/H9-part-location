@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261209-0526'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261209-0611'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -2199,7 +2199,7 @@ function kdCheck() {
 // ส่งยอด Kingdee ใน H9组装-线边库 ต่อ Part (เฉพาะ Part ในผัง) ให้ระบบเทียบรอบก่อน → ยอดเพิ่ม = WH โอนเข้า (kdin)
 var KD_LINE_WH = 'H9组装-线边库';
 function kdLineSync() {
-  if (!apiUrl() || !KD.snap || store('h9pl_kdline_sent') === KD.snap) return;
+  if (!apiUrl() || !KD.snap || store('h9pl_kdline_sent') === KD.snap) return Promise.resolve();
   var sums = {}, ws = {};
   Object.keys(byCode).forEach(function (c) { sums[c] = 0; ws[c] = 0; });
   Object.keys(KD.rows || {}).forEach(function (c) {
@@ -2207,10 +2207,30 @@ function kdLineSync() {
     KD.rows[c].forEach(function (r) { if (r[3] === KD_LINE_WH) sums[c] += Number(r[1]) || 0; else if (r[3] === KD_H9_WH) ws[c] += Number(r[1]) || 0; });
   });
   var snap = KD.snap;
-  api('syncKdLine', userName(), snap, sums, ws).then(function (moves) {
+  if (kdLineSync.busy === snap) return Promise.resolve();
+  kdLineSync.busy = snap;
+  return api('syncKdLine', userName(), snap, sums, ws).then(function (moves) {
+    kdLineSync.busy = '';
     store('h9pl_kdline_sent', snap);
-    if (RF.data && moves) { RF.data.moves = moves; jset('h9pl_refill', { data: RF.data, at: RF.at }); renderRefillIfActive(); }
-  }, function () { /* ลองใหม่รอบหน้า */ });
+    if (moves) { kdLineSync.moves = moves; kdLineSync.at = Date.now(); }
+    if (RF.data && moves) { RF.data.moves = moves; jset('h9pl_refill', { data: RF.data, at: RF.at }); renderRefillIfActive(); renderUsageIfActive(); }
+  }, function () { kdLineSync.busy = ''; /* ลองใหม่รอบหน้า */ });
+}
+// ยอด Kingdee ล่าสุดก่อนใช้คำนวณ (หน้าเติมพาร์ท / Dashboard / สรุปการใช้ Part): ถามแค่ไฟล์ต้นทางเปลี่ยนไหม (HEAD) → เปลี่ยนค่อยโหลดใหม่
+// โหลดยอดใหม่แล้วส่งให้เซิร์ฟเวอร์เทียบรอบก่อน (kdLineSync) → ยอดโอนเข้า 线边库 ขึ้นทุกเครื่อง
+// (เดิมโหลดใหม่เฉพาะตอนเปิดหน้ารายละเอียด Part → หน้าเหล่านี้ใช้ยอดเก่าในเครื่อง ยอดโอนเข้าไม่ถูกบันทึก)
+function kdFresh() {
+  var noop = function () {};
+  if (KD.loading && kdPromise) return kdPromise.then(noop, noop);
+  if (!KD.snap || !KD.lastMod) return loadKd(true).then(noop, noop);
+  if (KD.checking || Date.now() - (KD.checkedAt || 0) < KD_CHECK_MS) { kdLineSync(); return Promise.resolve(); }
+  KD.checking = true;
+  return fetch(KD_URL + '?h=' + Date.now(), { method: 'HEAD', cache: 'no-store' }).then(function (r) {
+    KD.checking = false; KD.checkedAt = Date.now();
+    var tNew = Date.parse(r.ok && r.headers.get('Last-Modified') || ''), tOld = Date.parse(KD.lastMod || '');
+    if (tNew && (!tOld || tNew - tOld > 5000)) return loadKd(true).then(noop, noop);
+    kdLineSync();
+  }, function () { KD.checking = false; KD.checkedAt = Date.now(); });
 }
 // ยอดคลัง H9 Assembly-Workshop (Kingdee) ณ เวลานับสต๊อก → รวมเป็นยอดตั้งต้น
 // ดึง snapshot ย้อนหลังจากประวัติไฟล์ OnHandSeed.js ใน GitHub (ซิงก์ทุก ~20 นาที) · 1 snapshot ต่อวันที่นับ (เวลานับล่าสุดของวันนั้น)
@@ -3426,9 +3446,11 @@ function loadRefill(force) {
   if (RF.loading) return RF.loading;
   if (!force && RF.data && Date.now() - (RF.at || 0) < 60000) return Promise.resolve();
   renderRefillIfActive();
-  var side = Promise.all([loadJobs(true).catch(function () {}), loadAppJobs().catch(function () {}), loadWh().catch(function () {}), loadBarcodeLog(), KD.snap ? null : loadKd(true)]);
+  var side = Promise.all([loadJobs(true).catch(function () {}), loadAppJobs().catch(function () {}), loadWh().catch(function () {}), loadBarcodeLog(), kdFresh()]);
+  var t0 = Date.now();
   RF.loading = Promise.all([api('getRefillData'), side]).then(function (res) {
     RF.data = res[0]; RF.at = Date.now(); RF.err = ''; RF.loading = false;
+    if (RF.data && kdLineSync.moves && kdLineSync.at > t0) RF.data.moves = kdLineSync.moves;   // ยอดโอนเข้าที่เพิ่งส่งระหว่างโหลด ใหม่กว่า
     if (RF.data && RF.data.stock) { setLocStock(RF.data.stock); loadWsBase(RF.data.stock); }
     jset('h9pl_refill', { data: RF.data, at: RF.at });
     renderRefillIfActive();
@@ -3834,7 +3856,7 @@ function usRange() {
 function loadUsage() {
   if (US.loading) return;
   US.loading = true; renderUsageIfActive();
-  Promise.all([loadBarcodeLog(), loadWh().catch(function () {}), KD_NAMES ? null : loadKd(false), apiUrl() ? loadRefill(false) : null]).then(function () { US.loading = false; renderUsageIfActive(); }, function () { US.loading = false; renderUsageIfActive(); });
+  Promise.all([loadBarcodeLog(), loadWh().catch(function () {}), kdFresh(), apiUrl() ? loadRefill(false) : null]).then(function () { US.loading = false; renderUsageIfActive(); }, function () { US.loading = false; renderUsageIfActive(); });
 }
 function renderUsageIfActive() { if (S.tab === 'usage' && $('modal').classList.contains('hidden') && !(document.activeElement && document.activeElement.id === 'usQ')) renderUsage(); }
 setInterval(function () { if (S.tab === 'usage' && !document.hidden) loadUsage(); }, 120000);
