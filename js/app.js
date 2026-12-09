@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261209-0627'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261209-0628'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3593,7 +3593,7 @@ function refillRows() {
         var r = P[c]; if (!r) return;
         var need = per[c] * left;
         if (started) r.resv += need; else r.wait += need;
-        r.jobs.push({ no: j.no, model: j.model, plan: +j.plan || 0, done: done, need: r3(need), started: started, first: firstScan[j.no] || 0 });
+        r.jobs.push({ no: j.no, model: j.model, plan: +j.plan || 0, done: done, left: left, per: per[c], need: r3(need), started: started, first: firstScan[j.no] || 0, picked: !!pickedJob[j.no], line: j.line || '' });
       });
     });
   }
@@ -3616,6 +3616,20 @@ function refillRows() {
   }).sort(function (a, b) { return (a.p && b.p ? locOrder(a.p, b.p) : a.p ? -1 : b.p ? 1 : 0) || (a.code < b.code ? -1 : 1); });
 }
 // "= 3 แพ็ค × 50" ใต้ยอดเติม (มี Packing จากการนับสต๊อก)
+// ยอดจอง / รอเริ่ม แยกตาม Job: BOM ต่อตัว × (แผน − ผลิตแล้ว)
+function rfJobsHtml(r) {
+  if (!r.jobs.length) return '<div class="small muted">ไม่มี Job ที่ยังผลิตไม่ครบซึ่งใช้ Part นี้ → จอง 0</div>';
+  function tbl(list, title, tot) {
+    if (!list.length) return '';
+    return '<div class="rf-jt-h">' + title + ' <b>' + esc(fmtQ(tot)) + '</b> ' + esc(r.unit) + '</div><table class="us-t rf-jt"><tr><th>Job / Model</th><th class="n">ต่อตัว</th><th class="n">ผลิต/แผน</th><th class="n">เหลือ</th><th class="n">ยอด</th></tr>' +
+      list.map(function (j) {
+        return '<tr><td><b>' + esc(j.no) + '</b><div class="small muted">' + esc(j.model) + (j.started ? ' · ' + (j.first ? 'สแกนตัวแรก ' + esc(fmtTime(j.first)) : 'เบิกแล้ว') : '') + '</div></td>' +
+          '<td class="n">' + esc(fmtQ(j.per)) + '</td><td class="n">' + j.done + '/' + j.plan + '</td><td class="n">' + j.left + '</td><td class="n"><b>' + esc(fmtQ(j.need)) + '</b></td></tr>'; }).join('') + '</table>';
+  }
+  var st = r.jobs.filter(function (j) { return j.started; }), wt = r.jobs.filter(function (j) { return !j.started; });
+  return '<div class="rf-jobs">' + tbl(st, '▶️ จอง (Job เริ่มแล้ว)', r.resv) + tbl(wt, '⏸ รอเริ่ม (ยังไม่นับในจอง)', r.wait) +
+    '<div class="small muted">ยอด = ต่อตัว (BOM) × เหลือ (แผน − ผลิตแล้ว) · "เริ่มแล้ว" = มีสแกนบาร์โค้ดหรือเบิกพาร์ทของ Job แล้ว · Job ที่ปิดแล้ว/ผลิตครบไม่นับ</div></div>';
+}
 function rfBaseTxt(r) {
   if (r.wsSrc === 'tag') return 'นับ ' + fmtQ(r.cnt) + ' + กอง Workshop (นับ ' + Object.keys(r.wsPiles || {}).length + ' กอง) ' + fmtQ(r.ws) + ' = ' + fmtQ(r.base);
   return 'นับ ' + fmtQ(r.cnt) + (r.ws ? ' + Workshop ' + fmtQ(r.ws) + ' = ' + fmtQ(r.base) : '');
@@ -3842,8 +3856,7 @@ function openRefillItem(r) {
     '<div class="small muted">คาดการณ์ = คงเหลือ − จอง → ยอดที่จะเหลือในช่อง เมื่อ Job ที่เริ่มแล้วผลิตครบแผน (ติดลบ = ของไม่พอ)</div>' +
     '<div class="small muted">' + esc(rfBaseTxt(r)) + ' (' + esc(fmtTime(r.t0)) + ') − ใช้จริง ' + esc(fmtQ(r.used)) + ' + เติม ' + esc(rfRefillTxt(r)) + (r.adj ? ' · ปรับ ' + esc(fmtQ(r.adj)) : '') + (r.kd != null ? ' · Kingdee ช่องนี้ ' + esc(kdFmt(r.kd)) : '') + '</div>' +
     (r.wsSrc === 'tag' ? '<div class="small muted">กอง Workshop ที่นับ (แอป PDA): ' + Object.keys(r.wsPiles || {}).sort().map(function (k) { return 'กอง ' + esc(k) + ' = ' + esc(fmtQ(r.wsPiles[k])); }).join(' · ') + (r.wsKd ? ' · (Kingdee Workshop ' + esc(fmtQ(r.wsKd)) + ' ไม่ใช้)' : '') + '</div>' : '') +
-    (r.jobs.length ? '<details class="small"><summary>Job ที่ใช้ Part นี้ ' + r.jobs.length + ' งาน</summary>' + r.jobs.map(function (j) {
-      return '<div>' + (j.started ? '▶️ เริ่มแล้ว' : '⏸ รอเริ่ม') + ' · ' + esc(j.no) + ' · ' + esc(j.model) + ' · ผลิต ' + j.done + '/' + j.plan + ' → ' + (j.started ? 'จอง ' : 'ต้องใช้ ') + esc(fmtQ(j.need)) + '</div>'; }).join('') + '</details>' : '') +
+    rfJobsHtml(r) +
     (r.need ? '<div class="small rf-pkinfo">ขาด ' + esc(fmtQ(r.need)) + ' ' + esc(r.unit) + (r.pack ? ' → ปัดเต็มแพ็ค <b>' + esc(rfPackTxt(r)) + ' = ' + esc(fmtQ(r.fill)) + '</b> (Packing ' + (r.packSrc && r.packSrc.src === 'edit' ? 'ที่แก้ไว้' : 'จากนับสต๊อก') + ')' : ' · ยังไม่มี Packing จากการนับสต๊อก') + '</div>' : '') +
     '<div class="seg rf-seg"><button data-rft="refill" class="active">➕ เติมของ</button><button data-rft="adjust">± ปรับยอด</button></div>' +
     '<div class="pkq"><label for="rfQty" id="rfQtyL">จำนวนที่เติม (' + esc(r.unit) + ')</label><div class="pkq-in"><button type="button" class="btn" id="rfMinus">−' + (r.pack ? esc(fmtQ(r.pack)) : '') + '</button>' +
