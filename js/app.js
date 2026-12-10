@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261210-0735'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261210-0737'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3949,14 +3949,16 @@ function loadUsage() {
 }
 function renderUsageIfActive() { if (S.tab === 'usage' && $('modal').classList.contains('hidden') && !(document.activeElement && document.activeElement.id === 'usQ')) renderUsage(); }
 setInterval(function () { if (S.tab === 'usage' && !document.hidden) loadUsage(); }, 120000);
+// ยอด On-hand (บันทึกแล้วเห็นทันที) ดึงถี่กว่า: ทุก 30 วินาที
+setInterval(function () { if (S.tab === 'usage' && !document.hidden) loadOhRefill(false).then(renderUsageIfActive); }, 30000);
 // สรุปช่วงเวลา: ต่อ Part (ใช้ไปเท่าไร · จาก Model ไหน) และต่อ Job
 // ยอดขอเติม H9 (CK032) จาก Material Planner (OnHand-Inventory-Planner) — ผ่าน Apps Script ของ H9 (อ่านชีต H9Replenish)
 var OHR = { rows: null, err: '', at: 0, loading: false };
 function loadOhRefill(force) {
   if (!apiUrl()) return Promise.resolve();
-  if (OHR.loading || (!force && OHR.rows && Date.now() - OHR.at < 120000)) return Promise.resolve();
+  if (OHR.loading || (!force && OHR.rows && Date.now() - OHR.at < 30000)) return Promise.resolve();
   OHR.loading = true;
-  return api('getOnhandRefill', 45).then(function (d) { OHR.rows = (d && d.rows) || []; OHR.err = ''; OHR.at = Date.now(); OHR.loading = false; },
+  return api('getOnhandRefill', 45, !!force).then(function (d) { OHR.rows = (d && d.rows) || []; OHR.err = ''; OHR.at = Date.now(); OHR.loading = false; },
     function (e) { OHR.loading = false; OHR.at = Date.now(); OHR.err = /ไม่รู้จักคำสั่ง/.test(e.message) ? 'เซิร์ฟเวอร์ยังไม่อัปเดต' : e.message; });
 }
 function usCompute() {
@@ -3998,7 +4000,7 @@ function usCompute() {
     else x.ohW = (x.ohW || 0) + r[2];
   });
   var list = Object.keys(parts).map(function (c) {
-    var x = parts[c], p = (byCode[c] || [])[0] || null; x.qty = r3(x.qty); x.oh = r3(x.oh || 0); x.p = p; x.kd = r3(x.kd || 0); x.app = r3(x.app || 0); x.diff = r3(x.kd - x.qty);
+    var x = parts[c], p = (byCode[c] || [])[0] || null; x.qty = r3(x.qty); x.oh = r3(x.oh || 0); x.p = p; x.kd = r3(x.kd || 0); x.app = r3(x.app || 0); var ohOk = r3(x.oh - (x.ohF || 0)); x.fill = Math.max(x.kd, ohOk); x.fillOh = ohOk > x.kd; x.diff = r3(x.fill - x.qty); // ต่าง: ใช้ยอดที่มากกว่าระหว่าง On-hand (บันทึกทันที) กับ Kingdee (อัปเดตช้า)
     x.name = p ? p.name : extraName(c); x.loc = p && p.loc ? p.loc : ''; x.unit = p ? partUnit(p) : (KD_NAMES && KD_NAMES[c] ? normUnit(KD_NAMES[c][2]) : '');
     return x;
   }).sort(function (a, b) { return b.qty - a.qty; });
@@ -4043,10 +4045,10 @@ function renderUsage() {
           '<td class="n us-oh">' + (x.oh ? '<b>' + esc(fmtQ(x.oh)) + '</b>' + (x.ohN > 1 ? '<div class="small muted">' + x.ohN + ' ครั้ง</div>' : '') +
               (x.ohW ? '<div class="small" style="color:#c26b00">รอโอน ' + esc(fmtQ(x.ohW)) + '</div>' : '') + (x.ohF ? '<div class="small" style="color:var(--red)">โอนไม่ได้ ' + esc(fmtQ(x.ohF)) + '</div>' : '')
             : '<span class="muted">' + (OHR.rows ? '0' : '–') + '</span>') + '</td>' +
-          '<td class="n">' + (x.kd ? '<b>' + esc(fmtQ(x.kd)) + '</b>' : '<span class="muted">0</span>') + (x.app ? '<div class="small muted">แอป ' + esc(fmtQ(x.app)) + '</div>' : '') + '</td>' +
-          '<td class="n ' + (x.diff < 0 ? 'us-neg' : x.diff > 0 ? 'us-pos' : '') + '">' + (x.diff > 0 ? '+' : '') + esc(fmtQ(x.diff)) + '</td></tr>'; }).join('') + '</table>'
+          '<td class="n">' + (x.kd ? '<b>' + esc(fmtQ(x.kd)) + '</b>' : '<span class="muted">0</span>') + (x.fillOh ? '<div class="small" style="color:#c26b00">⏳ รอ Kingdee อัปเดต</div>' : '') + (x.app ? '<div class="small muted">แอป ' + esc(fmtQ(x.app)) + '</div>' : '') + '</td>' +
+          '<td class="n ' + (x.diff < 0 ? 'us-neg' : x.diff > 0 ? 'us-pos' : '') + '">' + (x.diff > 0 ? '+' : '') + esc(fmtQ(x.diff)) + (x.fillOh ? '<div class="small muted">ตาม On-hand</div>' : '') + '</td></tr>'; }).join('') + '</table>'
         : '<div class="muted">' + (C.units ? 'ไม่พบ Part' : 'ไม่มียอดผลิตในช่วงนี้') + '</div>')) +
-    '<div class="small muted" style="margin-top:8px">ใช้ไป = จำนวนที่สแกน OK ในระบบ Barcode (Job-order-tracking) × จำนวนต่อชิ้นใน BOM · On-hand เติม = ยอดที่คลังขอเติม H9 (CK032) ใน Material Planner (นับตามเวลาขอ ไม่รวมที่ยกเลิก) · Kingdee เติม = ยอดใน H9组装-线边库 ที่เพิ่มขึ้นระหว่างรอบซิงก์ (โอนเข้า) · ต่าง = Kingdee เติม − ใช้ไป (ติดลบ = เติมน้อยกว่าที่ใช้)</div>' +
+    '<div class="small muted" style="margin-top:8px">ใช้ไป = จำนวนที่สแกน OK ในระบบ Barcode (Job-order-tracking) × จำนวนต่อชิ้นใน BOM · On-hand เติม = ยอดที่คลังขอเติม H9 (CK032) ใน Material Planner (นับตามเวลาขอ ไม่รวมที่ยกเลิก) · Kingdee เติม = ยอดใน H9组装-线边库 ที่เพิ่มขึ้นระหว่างรอบซิงก์ (โอนเข้า) · ต่าง = เติม − ใช้ไป โดยใช้ยอดที่มากกว่าระหว่าง On-hand (บันทึกแล้วเห็นทันที) กับ Kingdee (ต้องรอรอบซิงก์) (ติดลบ = เติมน้อยกว่าที่ใช้)</div>' +
   '</div>';
   function save() { var o = {}; ['p', 'from', 'to', 'line', 'view', 'q'].forEach(function (k) { o[k] = US[k]; }); jset('h9pl_usage', o); }
   Array.prototype.forEach.call(document.querySelectorAll('[data-usp]'), function (b) { b.onclick = function () { US.p = b.getAttribute('data-usp'); save(); renderUsage(); }; });
@@ -4054,10 +4056,10 @@ function renderUsage() {
   Array.prototype.forEach.call(document.querySelectorAll('[data-usv]'), function (b) { b.onclick = function () { US.view = b.getAttribute('data-usv'); save(); renderUsage(); }; });
   if ($('usFrom')) { $('usFrom').onchange = function () { US.from = this.value; save(); renderUsage(); }; $('usTo').onchange = function () { US.to = this.value; save(); renderUsage(); }; }
   if ($('usQ')) $('usQ').oninput = function () { US.q = this.value; save(); var pos = this.selectionStart; renderUsage(); var i = $('usQ'); i.focus(); try { i.setSelectionRange(pos, pos); } catch (e) { /* */ } };
-  $('usRe').onclick = function () { BC.at = 0; OHR.at = 0; loadUsage(); };
+  $('usRe').onclick = function () { BC.at = 0; loadOhRefill(true).then(renderUsageIfActive); loadUsage(); };
   $('usFull').onclick = function () { try { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(function () {}); } catch (e) { /* ไม่รองรับ */ } };
   $('usXl').onclick = function () {
-    var s1 = [['Location', 'รหัส Part', 'Spec', 'ชื่อ Part', 'ใช้ไป', 'On-hand ขอเติม H9 (CK032)', 'On-hand รอโอน', 'Kingdee เติม (โอนเข้า 线边库)', 'WH บันทึกเติมในแอป', 'ต่าง (Kingdee เติม − ใช้ไป)', 'หน่วย', 'แยกตาม Model']];
+    var s1 = [['Location', 'รหัส Part', 'Spec', 'ชื่อ Part', 'ใช้ไป', 'On-hand ขอเติม H9 (CK032)', 'On-hand รอโอน', 'Kingdee เติม (โอนเข้า 线边库)', 'WH บันทึกเติมในแอป', 'ต่าง (เติม − ใช้ไป · เติม = ค่ามากกว่าของ On-hand / Kingdee)', 'หน่วย', 'แยกตาม Model']];
     C.parts.forEach(function (x) { s1.push([x.loc ? shortLoc(x.loc) : '', x.code, partSpec(x.code, x.p), x.name, x.qty, x.oh, r3(x.ohW || 0), x.kd, x.app, x.diff, x.unit, Object.keys(x.by).map(function (m) { return m + ' ' + fmtQ(x.by[m]); }).join(', ')]); });
     var s2 = [['Job', 'Model', 'Line', 'ผลิต (ตัว)', 'เริ่ม', 'ล่าสุด', 'มี BOM']];
     C.jobs.forEach(function (j) { s2.push([j.job, j.model, j.line, j.n, fmtTime(j.first), fmtTime(j.last), j.bom ? 'มี' : 'ไม่มี']); });
