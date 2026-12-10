@@ -77,9 +77,9 @@ function ohTime_(v) {
   return m[3] + '-' + z(m[2]) + '-' + z(m[1]) + ' ' + z(m[4]) + ':' + m[5] + ':' + (m[6] || '00');
 }
 /** รายการขอเติม H9 ใน days วันล่าสุด (ไม่รวมที่ลบ/ยกเลิก) → [[เวลาขอ, รหัส, จำนวน, หน่วย, สถานะ, จำนวนที่โอน Kingdee, เวลาโอน, ผู้ขอ]] */
-function getOnhandRefill(days) {
+function getOnhandRefill(days, fresh) {
   days = Math.max(1, Math.min(120, Number(days) || 45));
-  const key = 'ohref:' + days, c = CacheService.getScriptCache(), hit = c.get(key);
+  const key = 'ohref:' + days, c = CacheService.getScriptCache(), hit = fresh ? null : c.get(key);
   if (hit) return JSON.parse(hit);
   let sh;
   try { sh = SpreadsheetApp.openById(OH_SS_ID).getSheetByName(OH_SHEET); }
@@ -98,7 +98,7 @@ function getOnhandRefill(days) {
     out.push([at, code, Number(r[iQty]) || 0, String(r[iUnit] || ''), st, isNaN(tq) ? '' : tq, ohTime_(r[iTat]), String(r[iBy] || '')]);
   }
   const res = { rows: out, at: Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyy-MM-dd HH:mm:ss') };
-  try { c.put(key, JSON.stringify(res), 120); } catch (e) { /* ใหญ่เกินแคช */ }
+  try { c.put(key, JSON.stringify(res), 30); } catch (e) { /* ใหญ่เกินแคช */ }
   return res;
 }
 
