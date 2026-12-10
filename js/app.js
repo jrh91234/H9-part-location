@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261209-0646'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261210-0719'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -278,6 +278,7 @@ function saveView() { try { sessionStorage.setItem('h9pl_view', JSON.stringify({
 function render() {
   if (!validName(userName())) { renderNameGate(); return; }
   saveView();
+  document.body.setAttribute('data-tab', S.tab); // จอกว้าง (ทีวี): หน้าสรุป/แดชบอร์ดขยายเต็มความกว้างจอ
   $('app').innerHTML =
     '<div class="top"><div class="brand">📍 H9 Part Location <span class="ver">v' + esc(APP_VERSION) + '</span></div>' +
       '<span class="chip net hidden" id="netChip"></span>' +
@@ -3992,7 +3993,7 @@ function renderUsage() {
   var nb = Object.keys(C.noBom);
   $('main').innerHTML = '<div class="us">' +
     '<div class="bd-head"><b>📉 สรุปการใช้ Part — ไลน์ผลิต H9</b><span class="small muted">' + esc(rangeTxt) + (BC.at ? ' · ยอดผลิต ' + esc(fmtTime(BC.at)) : '') + (US.loading || BC.loading ? ' · ⏳' : '') + '</span>' +
-      '<span class="bd-tools"><button class="btn sm" id="usXl">⬇ Excel</button><button class="btn sm" id="usRe">🔄</button></span></div>' +
+      '<span class="bd-tools"><button class="btn sm" id="usXl">⬇ Excel</button><button class="btn sm" id="usRe">🔄</button><button class="btn sm" id="usFull" title="เต็มจอ (ซ่อนแถบเบราว์เซอร์)">⛶ เต็มจอ</button></span></div>' +
     (BC.err ? '<div class="msg warn small">' + esc(BC.err) + '</div>' : '') +
     '<div class="filters">' + Object.keys(lbl).map(function (k) { return '<button class="fchip' + (US.p === k ? ' active' : '') + '" data-usp="' + k + '">' + lbl[k] + '</button>'; }).join('') + '</div>' +
     (US.p === 'custom' ? '<div class="us-dates"><input type="date" id="usFrom" value="' + esc(US.from || usYmd(Date.now())) + '"> ถึง <input type="date" id="usTo" value="' + esc(US.to || US.from || usYmd(Date.now())) + '"></div>' : '') +
@@ -4028,6 +4029,7 @@ function renderUsage() {
   if ($('usFrom')) { $('usFrom').onchange = function () { US.from = this.value; save(); renderUsage(); }; $('usTo').onchange = function () { US.to = this.value; save(); renderUsage(); }; }
   if ($('usQ')) $('usQ').oninput = function () { US.q = this.value; save(); var pos = this.selectionStart; renderUsage(); var i = $('usQ'); i.focus(); try { i.setSelectionRange(pos, pos); } catch (e) { /* */ } };
   $('usRe').onclick = function () { BC.at = 0; loadUsage(); };
+  $('usFull').onclick = function () { try { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(function () {}); } catch (e) { /* ไม่รองรับ */ } };
   $('usXl').onclick = function () {
     var s1 = [['Location', 'รหัส Part', 'Spec', 'ชื่อ Part', 'ใช้ไป', 'Kingdee เติม (โอนเข้า 线边库)', 'WH บันทึกเติมในแอป', 'ต่าง (Kingdee เติม − ใช้ไป)', 'หน่วย', 'แยกตาม Model']];
     C.parts.forEach(function (x) { s1.push([x.loc ? shortLoc(x.loc) : '', x.code, partSpec(x.code, x.p), x.name, x.qty, x.kd, x.app, x.diff, x.unit, Object.keys(x.by).map(function (m) { return m + ' ' + fmtQ(x.by[m]); }).join(', ')]); });
