@@ -48,7 +48,7 @@ const API_ACTIONS = { ping: ping, checkPin: checkPin, renameStockCounter: rename
   getPickStats: getPickStats, getPickDetail: getPickDetail, getPickJobs: getPickJobs, createPickJob: createPickJob, closePickJob: closePickJob,
   getStockSessions: getStockSessions, createStockSession: createStockSession, closeStockSession: closeStockSession, reopenStockSession: reopenStockSession,
   deleteStockSession: deleteStockSession, getStockCounts: getStockCounts, getStockPhoto: getStockPhoto, getStockPhotoLinks: getStockPhotoLinks, checkDrive: checkDrive, addStockCount: addStockCount, deleteStockCount: deleteStockCount, getStockAdopts: getStockAdopts, setStockAdopt: setStockAdopt, getStockSync: getStockSync, getLocStock: getLocStock, transferStockToMap: transferStockToMap,
-  getRefillData: getRefillData, addStockMove: addStockMove, setMinMax: setMinMax, setPack: setPack, syncKdLine: syncKdLine };
+  getRefillData: getRefillData, addStockMove: addStockMove, setMinMax: setMinMax, setPack: setPack, syncKdLine: syncKdLine, getOnhandRefill: getOnhandRefill };
 // คำสั่งอ่านอย่างเดียว — คำสั่งอื่นที่สำเร็จจะเพิ่มเลขเวอร์ชันข้อมูล (เครื่องอื่นรู้ว่าต้องโหลดใหม่ โดยไม่ต้องอ่านชีททุกครั้ง)
 const READ_ACTION_RE = /^(get|list|find|ping|check)/;
 
@@ -64,6 +64,42 @@ function doPost(e) {
     out = { ok: false, error: (err && err.message) || String(err) };
   }
   return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
+}
+
+// ===== ยอดเติมสต๊อก H9 (CK032) จาก Material Planner (repo OnHand-Inventory-Planner · ชีต H9Replenish) — อ่านอย่างเดียว =====
+const OH_SS_ID = '1at35N5AItBVGiwRmgF74JAB2u6w4ZQ5MZJX1ExgNJHg', OH_SHEET = 'H9Replenish';
+// เวลาในชีตเป็นข้อความ "09/12/2026​ 10:44:04" (มีอักษรล่องหน) หรือเป็นวันที่ → 'yyyy-MM-dd HH:mm:ss'
+function ohTime_(v) {
+  if (v instanceof Date) return Utilities.formatDate(v, 'Asia/Bangkok', 'yyyy-MM-dd HH:mm:ss');
+  const m = String(v || '').replace(/[\u200B-\u200D\uFEFF]/g, '').match(/(\d{1,2})\/(\d{1,2})\/(\d{4})\s*(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+  if (!m) return '';
+  const z = function (x) { return ('0' + x).slice(-2); };
+  return m[3] + '-' + z(m[2]) + '-' + z(m[1]) + ' ' + z(m[4]) + ':' + m[5] + ':' + (m[6] || '00');
+}
+/** รายการขอเติม H9 ใน days วันล่าสุด (ไม่รวมที่ลบ/ยกเลิก) → [[เวลาขอ, รหัส, จำนวน, หน่วย, สถานะ, จำนวนที่โอน Kingdee, เวลาโอน, ผู้ขอ]] */
+function getOnhandRefill(days) {
+  days = Math.max(1, Math.min(120, Number(days) || 45));
+  const key = 'ohref:' + days, c = CacheService.getScriptCache(), hit = c.get(key);
+  if (hit) return JSON.parse(hit);
+  let sh;
+  try { sh = SpreadsheetApp.openById(OH_SS_ID).getSheetByName(OH_SHEET); }
+  catch (e) { throw new Error('เปิดชีต Material Planner ไม่ได้ (ต้องแชร์ชีตให้บัญชีที่ Deploy Apps Script ของ H9): ' + ((e && e.message) || e)); }
+  if (!sh || sh.getLastRow() < 2) return { rows: [], at: Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyy-MM-dd HH:mm:ss') };
+  const vals = sh.getDataRange().getValues(), H = vals[0].map(String), ix = function (n) { return H.indexOf(n); };
+  const iReq = ix('requestDate'), iAt = ix('requestedAt'), iCode = ix('materialCode'), iQty = ix('requestQty'), iUnit = ix('unit'), iSt = ix('status'),
+    iTq = ix('kingdeeTransferQty'), iTat = ix('kingdeeTransferredAt'), iDel = ix('deleted'), iBy = ix('staffName');
+  const since = Utilities.formatDate(new Date(Date.now() - days * 86400000), 'Asia/Bangkok', 'yyyy-MM-dd HH:mm:ss'), out = [];
+  for (let i = 1; i < vals.length; i++) {
+    const r = vals[i], st = String(r[iSt] || '').trim().toLowerCase();
+    if (String(r[iDel]).toUpperCase() === 'TRUE' || r[iDel] === true || st === 'cancelled' || st === 'deleted') continue;
+    const at = ohTime_(r[iAt]) || ohTime_(r[iReq]); if (!at || at < since) continue;
+    const code = String(r[iCode] || '').trim(); if (!code) continue;
+    const tq = parseFloat(String(r[iTq] || '').replace(/,/g, '')); 
+    out.push([at, code, Number(r[iQty]) || 0, String(r[iUnit] || ''), st, isNaN(tq) ? '' : tq, ohTime_(r[iTat]), String(r[iBy] || '')]);
+  }
+  const res = { rows: out, at: Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyy-MM-dd HH:mm:ss') };
+  try { c.put(key, JSON.stringify(res), 120); } catch (e) { /* ใหญ่เกินแคช */ }
+  return res;
 }
 
 /** เปิด /exec ในเบราว์เซอร์เพื่อเช็คว่า API ทำงาน */
