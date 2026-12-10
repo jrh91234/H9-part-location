@@ -787,3 +787,9 @@ body.tv-on { overflow: hidden; }
   .us-t .pk-loc { font-size: 15px; padding: 0 5px; border-left-width: 3px; }
   .us-t th.us-sort { font-size: 11px; }
 }
+/* ปุ่มไปเติมใน Material Planner + ปุ่ม ⚙ บนการ์ดบอร์ด */
+.rf-mp{display:block;text-align:center;margin:8px 0;text-decoration:none;font-weight:700}
+.bd-ct{position:relative}
+.bd-set{border:1px solid #cbd5e1;background:#fff;border-radius:8px;padding:0 7px;font-size:14px;line-height:22px;cursor:pointer;color:#475569}
+.bd-set:hover{background:#f1f5f9}
+.tv-on .bd-set,.bdtv .bd-set{display:none}
