@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261210-0934'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261210-1019'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -278,7 +278,7 @@ function saveView() { try { sessionStorage.setItem('h9pl_view', JSON.stringify({
 function render() {
   if (!validName(userName())) { renderNameGate(); return; }
   saveView();
-  document.body.setAttribute('data-tab', S.tab); // จอกว้าง (ทีวี): หน้าสรุป/แดชบอร์ดขยายเต็มความกว้างจอ
+  document.body.setAttribute('data-page', S.tab);   // ห้ามใช้ data-tab: ปุ่มแท็บจับ [data-tab] ทั้งหมด → แตะตรงไหนก็ render ใหม่ ช่องพิมพ์หลุดโฟกัส · // จอกว้าง (ทีวี): หน้าสรุป/แดชบอร์ดขยายเต็มความกว้างจอ
   $('app').innerHTML =
     '<div class="top"><div class="brand">📍 H9 Part Location <span class="ver">v' + esc(APP_VERSION) + '</span></div>' +
       '<span class="chip net hidden" id="netChip"></span>' +
@@ -290,7 +290,7 @@ function render() {
       '<button data-tab="check" class="' + (S.tab === 'check' ? 'active' : '') + '"><i>✅</i>ไล่เช็ค</button>' +
       '<button data-tab="map" class="' + (S.tab === 'map' ? 'active' : '') + '"><i>🗂</i>ผัง</button>' +
     '</div><main id="main"></main>';
-  Array.prototype.forEach.call(document.querySelectorAll('[data-tab]'), function (b) {
+  Array.prototype.forEach.call(document.querySelectorAll('button[data-tab]'), function (b) {
     b.onclick = function () { setTab(b.getAttribute('data-tab')); };
   });
   $('appMenu').onclick = openMainMenu;
