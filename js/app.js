@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261210-1019'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261210-1042'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -646,6 +646,7 @@ function showDetail(p) {
       '<div class="k">Data Status</div><div class="v">' + esc(p.st) + '</div>' +
       (partUnit(p) ? '<div class="k">หน่วย</div><div class="v">' + esc(unitLbl(partUnit(p))) + ' <span class="small muted">จาก Kingdee</span></div>' : '') +
       (p.note ? '<div class="k">หมายเหตุ</div><div class="v" style="color:var(--amber)">⚠️ ' + esc(p.note) + '</div>' : '') +
+      '<div class="k">Packing std</div><div class="v" id="dPack">' + dPackHtml(p) + '</div>' +
     '</div>' +
     kdDetailHtml(p) +
     '<div class="actions">' + (p.loc ? '<button class="btn" id="dMap">🗂 ดูในผัง</button>' : '') +
@@ -657,6 +658,8 @@ function showDetail(p) {
     b.onclick = function () { copy(b.getAttribute('data-copy')); };
   });
   $('dClose').onclick = closeModal;
+  bindDPack(p);
+  if (!RF.data && apiUrl()) loadRefill(false).then(function () { if ($('dPack') && !$('dPackIn')) { $('dPack').innerHTML = dPackHtml(p); bindDPack(p); } });
   $('dEdit').onclick = function () { closeModal(); openSlotPicker(p); };
   loadWhImg().then(function () { var h = detailImgsHtml(p); if ($('dImgs') && $('dImgs').innerHTML !== h) $('dImgs').innerHTML = h; }, function () {});
   if ($('dEdit2')) $('dEdit2').onclick = function () { closeModal(); openSettings({ loc: p.loc, code: '' }); };
@@ -669,6 +672,36 @@ function showDetail(p) {
   if ($('dMap')) $('dMap').onclick = function () { closeModal(); S.mapLv = p.lv; S.mark = p.loc; setTab('map'); scrollToSlot(); };
 }
 
+// 📦 Packing std (ชิ้นต่อกล่อง/ถุง) ในหน้ารายละเอียด Part — ดู/แก้ได้จากหน้าค้นหา · ใช้คิดยอดเติมเป็นแพ็คเต็ม
+var PACK_SET = { at: 0, packs: null };
+function dPackHtml(p) {
+  var pk = RF.data && RF.data.packs && RF.data.packs[p.code], u = partUnit(p) || 'ชิ้น';
+  return (pk && pk.per > 0 ? '<b>' + esc(fmtQ(pk.per)) + '</b> ' + esc(u) + '/แพ็ค <span class="small muted">' + (pk.src === 'edit' ? 'แก้โดย ' + esc(pk.by || '') : 'จากนับสต๊อก') + '</span>'
+    : '<span class="muted">' + (RF.data || !apiUrl() ? 'ยังไม่ตั้ง' : 'กำลังโหลด…') + '</span>') +
+    (apiUrl() ? ' <button class="copy" id="dPackEd">✏️ แก้</button>' : '');
+}
+function bindDPack(p) {
+  if (!$('dPackEd')) return;
+  $('dPackEd').onclick = function () {
+    var pk = RF.data && RF.data.packs && RF.data.packs[p.code];
+    $('dPack').innerHTML = '<div class="ck-ngrow"><input id="dPackIn" type="number" inputmode="decimal" min="0" step="any" placeholder="ชิ้น/แพ็ค" value="' + (pk && pk.per > 0 ? esc(fmtQ(pk.per)) : '') + '">' +
+      '<button class="btn primary" id="dPackOk">บันทึก</button><button class="btn" id="dPackNo">ยกเลิก</button></div><div id="dPackMsg" class="small"></div>';
+    $('dPackIn').focus();
+    $('dPackNo').onclick = function () { $('dPack').innerHTML = dPackHtml(p); bindDPack(p); };
+    var save = function () {
+      var v = Number($('dPackIn').value), btn = $('dPackOk');
+      if (!(v > 0)) { $('dPackMsg').innerHTML = '<span style="color:var(--red)">Packing ต้องมากกว่า 0</span>'; return; }
+      btn.disabled = true;
+      api('setPack', userName(), p.code, v).then(function (packs) {
+        PACK_SET = { at: Date.now(), packs: packs }; if (RF.data) { RF.data.packs = packs; saveRefillCache(); }
+        if ($('dPack')) { $('dPack').innerHTML = dPackHtml(p); bindDPack(p); }
+        toast('📦 Packing ' + p.code + ' = ' + fmtQ(v));
+      }, function (e) { btn.disabled = false; $('dPackMsg').innerHTML = '<span style="color:var(--red)">บันทึกไม่ได้: ' + esc(e.network ? 'ไม่มีเน็ต' : e.message) + '</span>'; });
+    };
+    $('dPackOk').onclick = save;
+    $('dPackIn').onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); save(); } };
+  };
+}
 // ---------- 📍 เลือกช่องให้ Part (จากหน้ารายละเอียด) → ไปยืนยันในเมนู ⚙ ----------
 function openSlotPicker(p) {
   var empty = ALL_LOCS.filter(function (l) { return !byLoc[l]; });
@@ -3530,7 +3563,8 @@ function loadRefill(force) {
   var t0 = Date.now();
   RF.loading = Promise.all([api('getRefillData'), side]).then(function (res) {
     RF.data = res[0]; RF.at = Date.now(); RF.err = ''; RF.loading = false;
-    if (RF.data && kdLineSync.moves && kdLineSync.at > t0) RF.data.moves = kdLineSync.moves;   // ยอดโอนเข้าที่เพิ่งส่งระหว่างโหลด ใหม่กว่า
+    if (RF.data && kdLineSync.moves && kdLineSync.at > t0) RF.data.moves = kdLineSync.moves;
+    if (RF.data && PACK_SET.packs && PACK_SET.at > t0) RF.data.packs = PACK_SET.packs;   // Packing ที่เพิ่งแก้ระหว่างโหลด ใหม่กว่า   // ยอดโอนเข้าที่เพิ่งส่งระหว่างโหลด ใหม่กว่า
     if (RF.data && RF.data.stock) { setLocStock(RF.data.stock); loadWsBase(RF.data.stock); }
     saveRefillCache();
     renderRefillIfActive();
@@ -4040,7 +4074,7 @@ function openRefillItem(r) {
     if (!(v > 0)) { $('rfMsg').innerHTML = '<div class="ck-res err"><div class="h">❌ Packing ต้องมากกว่า 0</div></div>'; return; }
     btn.disabled = true;
     api('setPack', userName(), r.code, v).then(function (packs) {
-      if (RF.data) RF.data.packs = packs; saveRefillCache();
+      PACK_SET = { at: Date.now(), packs: packs }; if (RF.data) RF.data.packs = packs; saveRefillCache();
       closeModal(); renderRefillIfActive(); window.scrollTo(0, y); toast('📦 Packing ' + r.code + ' = ' + fmtQ(v) + ' ' + r.unit);
     }, function (e) { btn.disabled = false; $('rfMsg').innerHTML = '<div class="ck-res err"><div class="h">❌ บันทึกไม่ได้: ' + esc(e.network ? 'ไม่มีเน็ต' : e.message) + '</div></div>'; });
   };
