@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261210-0900'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261210-0910'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3737,7 +3737,7 @@ function bdCardHtml(r) {
   var pct = cap ? Math.max(0, Math.min(100, Math.round(r.onhand / cap * 100))) : null;
   return '<div class="bd-card ' + r.st + (BD.fresh[r.code] ? ' fresh' : '') + '" data-bd="' + esc(r.code) + '">' +
     '<div class="bd-ct">' + (r.locs.length ? r.locs.map(function (l) { return '<span class="bd-loc">' + esc(shortLoc(l)) + '</span>'; }).join('') : '<span class="bd-loc">–</span>') +
-      (BD.fresh[r.code] ? '<span class="bd-new">🆕 ใหม่</span>' : '') +
+      (BD.fresh[r.code] ? '<span class="bd-new">🆕 ใหม่</span>' : '') + '<button class="bd-set" data-bdset="' + esc(r.code) + '" title="บันทึกเติม/ปรับยอด · Min/Max · Packing">⚙</button>' +
       (r.fill ? '<span class="bd-fill">เติม <b>' + esc(fmtQ(r.fill)) + '</b><small>' + esc(r.unit) + '</small>' + (r.packs ? '<em class="bd-pk">📦 ' + esc(rfPackTxt(r)) + '</em>' : '') + '</span>' : '<span class="bd-ok">พอ' + (r.packWait ? ' <small>· รอครบแพ็ค ' + esc(fmtQ(r.packWait)) + '/' + esc(fmtQ(r.pack)) + '</small>' : '') + '</span>') + '</div>' +
     '<div class="bd-cm">' + (r.p ? imgTag(partImgId(r.p), 120, 'bd-img') : '') + '<div><b>' + esc(r.code) + '</b>' + specTag(r.code, r.p) + '<div class="small">' + esc(name) + '</div>' +
       (r.p && r.p.line ? '<div class="small muted">Line ' + esc(r.p.line) + '</div>' : '') + '</div></div>' +
@@ -3796,7 +3796,7 @@ function renderBoard() {
       (Object.keys(BD.fresh).length ? '<button class="fchip" id="bdAck">✔ รับทราบ 🆕 ' + Object.keys(BD.fresh).length + '</button>' : '') + '</div>' +
     (!RF.data ? '<div class="msg idle">' + (RF.loading ? '⏳ กำลังโหลด…' : 'ยังไม่มีข้อมูล') + '</div>' :
       list.length ? '<div class="bd-grid">' + list.map(bdCardHtml).join('') + '</div>' : '<div class="msg ok bd-allok">🎉 ไม่มี Part ที่ต้องเติม</div>') +
-    '<div class="small muted center">แตะการ์ดเพื่อบันทึกการเติม / ตั้ง Min/Max · อัปเดตเองทุก 2 นาที · ลิงก์จอนี้: ' + esc(APP_URL) + '#board · โหมดทีวี: ' + esc(APP_URL) + '#boardtv</div></div>';
+    '<div class="small muted center">แตะการ์ด = ไปเติมใน Material Planner (CK032) พร้อมกรอก Part/จำนวนให้ · ปุ่ม ⚙ = บันทึกเติม/ปรับยอด · Min/Max · Packing · อัปเดตเองทุก 2 นาที · ลิงก์จอนี้: ' + esc(APP_URL) + '#board · โหมดทีวี: ' + esc(APP_URL) + '#boardtv</div></div>';
   Array.prototype.forEach.call(document.querySelectorAll('[data-bdf]'), function (b) { b.onclick = function () { BD.f = b.getAttribute('data-bdf'); store('h9pl_bd_f', BD.f); renderBoard(); }; });
   Array.prototype.forEach.call(document.querySelectorAll('[data-bdl]'), function (b) { b.onclick = function () { BD.line = b.getAttribute('data-bdl'); store('h9pl_bd_line', BD.line); renderBoard(); }; });
   $('bdSort').onclick = function () { BD.sort = BD.sort === 'urgent' ? 'route' : 'urgent'; store('h9pl_bd_sort', BD.sort); renderBoard(); };
@@ -3807,7 +3807,10 @@ function renderBoard() {
   $('bdRe').onclick = function () { loadRefill(true); };
   $('bdTvBtn').onclick = function () { bdTvOn(true); };
   Array.prototype.forEach.call(document.querySelectorAll('[data-bd]'), function (b) {
-    b.onclick = function () { var c = b.getAttribute('data-bd'); delete BD.fresh[c]; openRefillItem(all.filter(function (r) { return r.code === c; })[0]); };
+    b.onclick = function (e) {
+      var c = b.getAttribute('data-bd'), set = e.target.closest && e.target.closest('[data-bdset]');
+      if (set) { e.stopPropagation(); openRefillItem(all.filter(function (r) { return r.code === c; })[0]); return; }
+      delete BD.fresh[c]; openMpRefill(all.filter(function (r) { return r.code === c; })[0]); };   // กดการ์ด → ไปเติมใน Material Planner (CK032) เลย
   });
 }
 // ---- 📺 โหมดทีวีของ Dashboard เติมพาร์ท: แสดงผลอย่างเดียว ไม่มีหน้าต่างเด้งให้กด · ลิงก์ ...#boardtv ----
@@ -3870,11 +3873,20 @@ document.addEventListener('click', function (e) {
 }, true);
 window.addEventListener('resize', function () { if (BD.tv && S.tab === 'board') renderBoard(); });
 document.addEventListener('visibilitychange', function () { if (BD.tv && document.visibilityState === 'visible') { tvWake(); loadRefill(true); } });
+// เติมจริงทำใน Material Planner → หน้า "เติมสต็อค H9 (CK032)" · ส่งรหัส Part + จำนวนไปกรอกให้อัตโนมัติ (#h9rep=…)
+var MP_URL = 'https://somrudeebanthao09.github.io/OnHand-Inventory-Planner/';
+function mpRefillUrl(r) {
+  var q = r.fill || r.need || '';
+  return MP_URL + '#h9rep=' + encodeURIComponent(r.code) + (q ? '&qty=' + encodeURIComponent(q) : '') +
+    (partSpec(r.code, r.p) ? '&spec=' + encodeURIComponent(partSpec(r.code, r.p)) : '') + (r.locs && r.locs[0] ? '&loc=' + encodeURIComponent(shortLoc(r.locs[0])) : '');
+}
+function openMpRefill(r) { if (!r || BD.tv) return; var w = window.open(mpRefillUrl(r), 'h9mp'); try { if (w) w.focus(); } catch (e) { /* */ } }
 function openRefillItem(r) {
   if (BD.tv) return;   // โหมดทีวี: ไม่เปิดหน้าต่างให้กด
   if (!r) return;
   var y = window.scrollY;
   openModal('<h3>🚚 ' + esc(r.code) + specTag(r.code, r.p) + '</h3><div>' + esc(r.p ? r.p.name : extraName(r.code)) + ' · ' + r.locs.map(shortLoc).join(', ') + '</div>' +
+    '<a class="btn ck-yes rf-mp" href="' + esc(mpRefillUrl(r)) + '" target="h9mp" rel="noopener">🔄 เติมใน Material Planner (CK032)' + (r.fill ? ' · ' + esc(fmtQ(r.fill)) + ' ' + esc(r.unit) : '') + '</a>' +
     '<div class="rf-nums"><span>ใช้ไป <b>' + esc(fmtQ(r.used)) + '</b></span><span>เติมแล้ว <b>' + esc(fmtQ(r.refill)) + '</b></span><span>ค้างเติม <b>' + esc(fmtQ(Math.max(0, r.gap))) + '</b></span><span>คงเหลือ <b>' + esc(fmtQ(r.onhand)) + '</b></span><span>จอง <b>' + esc(fmtQ(r.resv)) + '</b></span></div>' +
     '<div class="small muted">ยอดเติม = ใช้ไป (ผลิตจริงตาม BOM ตั้งแต่นับ ' + esc(fmtTime(r.t0)) + ') − เติมแล้ว · มี Packing → เติมเมื่อใช้ครบแพ็ค · ไม่มี Packing → เติมตามยอดที่ใช้</div>' +
     '<div class="small muted">' + esc(rfBaseTxt(r)) + ' (' + esc(fmtTime(r.t0)) + ') − ใช้จริง ' + esc(fmtQ(r.used)) + ' + เติม ' + esc(rfRefillTxt(r)) + (r.adj ? ' · ปรับ ' + esc(fmtQ(r.adj)) : '') + (r.kd != null ? ' · Kingdee ช่องนี้ ' + esc(kdFmt(r.kd)) : '') + '</div>' +
