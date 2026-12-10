@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261210-0910'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261210-0934'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -3526,7 +3526,7 @@ function loadRefill(force) {
   if (RF.loading) return RF.loading;
   if (!force && RF.data && Date.now() - (RF.at || 0) < 60000) return Promise.resolve();
   renderRefillIfActive();
-  var side = Promise.all([loadJobs(true).catch(function () {}), loadAppJobs().catch(function () {}), loadWh().catch(function () {}), loadBarcodeLog(), kdFresh(), loadTagCount(force)]);
+  var side = Promise.all([loadJobs(true).catch(function () {}), loadAppJobs().catch(function () {}), loadWh().catch(function () {}), loadBarcodeLog(), kdFresh(), loadTagCount(force), loadOhRefill(!!force)]);
   var t0 = Date.now();
   RF.loading = Promise.all([api('getRefillData'), side]).then(function (res) {
     RF.data = res[0]; RF.at = Date.now(); RF.err = ''; RF.loading = false;
@@ -3581,7 +3581,9 @@ function refillRows() {
   (D.picks || []).forEach(function (k) { var r = P[k.code]; if (r && rfTime(k.at) >= r.t0) r.picked += k.qty; });
   (D.moves || []).forEach(function (m) { var r = P[m.code]; if (!r || rfTime(m.at) < r.t0) return; if (m.type === 'adjust') r.adj += m.qty; else if (m.type === 'kdin') r.kdin += m.qty; else r.appRefill += m.qty; });
   // เติมจริง = ค่าที่มากกว่า ระหว่าง ที่ WH บันทึกในแอป กับ ยอดที่ Kingdee โอนเข้า 线边库 (ของชุดเดียวกัน ไม่บวกซ้ำ)
-  Object.keys(P).forEach(function (c) { var r = P[c]; r.kdin = r3(r.kdin); r.appRefill = r3(r.appRefill); r.refill = Math.max(r.appRefill, r.kdin); });
+  // + รายการเติมสต็อค H9 (CK032) ใน Material Planner (บันทึกแล้วเห็นทันที ไม่ต้องรอ Kingdee) · ไม่นับที่โอนไม่สำเร็จ
+  (OHR.rows || []).forEach(function (o) { var r = P[String(o[1]).trim().toUpperCase()] || P[o[1]]; if (!r || o[4] === 'failed' || rfTime(o[0]) < r.t0) return; r.ohin = (r.ohin || 0) + (Number(o[2]) || 0); });
+  Object.keys(P).forEach(function (c) { var r = P[c]; r.kdin = r3(r.kdin); r.appRefill = r3(r.appRefill); r.ohin = r3(r.ohin || 0); r.refill = Math.max(r.appRefill, r.kdin, r.ohin); });
   // ใช้จริง: BOM × จำนวนที่ผลิตได้หลังเวลานับของ Part นั้น · ผลิตแล้วทั้งหมดต่อ Job (ใช้คิดยอดจอง)
   var made = {}, firstScan = {};
   if (BC.jobs && WHB) Object.keys(BC.jobs).forEach(function (k) {
@@ -3657,7 +3659,7 @@ function rfBaseTxt(r) {
   if (r.wsSrc === 'tag') return 'นับ ' + fmtQ(r.cnt) + ' + กอง Workshop (นับ ' + Object.keys(r.wsPiles || {}).length + ' กอง) ' + fmtQ(r.ws) + ' = ' + fmtQ(r.base);
   return 'นับ ' + fmtQ(r.cnt) + (r.ws ? ' + Workshop ' + fmtQ(r.ws) + ' = ' + fmtQ(r.base) : '');
 }
-function rfRefillTxt(r) { return fmtQ(r.refill) + (r.kdin ? ' (แอป ' + fmtQ(r.appRefill) + ' · Kingdee โอนเข้า ' + fmtQ(r.kdin) + ' → ใช้ค่ามากกว่า)' : ''); }
+function rfRefillTxt(r) { return fmtQ(r.refill) + (r.kdin || r.ohin ? ' (แอป ' + fmtQ(r.appRefill) + (r.ohin ? ' · Material Planner ' + fmtQ(r.ohin) : '') + ' · Kingdee โอนเข้า ' + fmtQ(r.kdin) + ' → ใช้ค่ามากที่สุด)' : ''); }
 function rfPackTxt(r) { return r.packs ? r.packs + ' แพ็ค × ' + fmtQ(r.pack) : ''; }
 function refillRowHtml(r) {
   var name = r.p ? r.p.name : extraName(r.code), stl = { low: '🔴 ต้องเติม', plan: '🟠 ไม่พอตามแผน', ok: '🟢 พอ' }[r.st];
@@ -3796,7 +3798,7 @@ function renderBoard() {
       (Object.keys(BD.fresh).length ? '<button class="fchip" id="bdAck">✔ รับทราบ 🆕 ' + Object.keys(BD.fresh).length + '</button>' : '') + '</div>' +
     (!RF.data ? '<div class="msg idle">' + (RF.loading ? '⏳ กำลังโหลด…' : 'ยังไม่มีข้อมูล') + '</div>' :
       list.length ? '<div class="bd-grid">' + list.map(bdCardHtml).join('') + '</div>' : '<div class="msg ok bd-allok">🎉 ไม่มี Part ที่ต้องเติม</div>') +
-    '<div class="small muted center">แตะการ์ด = ไปเติมใน Material Planner (CK032) พร้อมกรอก Part/จำนวนให้ · ปุ่ม ⚙ = บันทึกเติม/ปรับยอด · Min/Max · Packing · อัปเดตเองทุก 2 นาที · ลิงก์จอนี้: ' + esc(APP_URL) + '#board · โหมดทีวี: ' + esc(APP_URL) + '#boardtv</div></div>';
+    '<div class="small muted center">แตะการ์ด = เติมสต็อค H9 (CK032) (บันทึกลง Material Planner) · ปุ่ม ⚙ = บันทึกเติม/ปรับยอด · Min/Max · Packing · อัปเดตเองทุก 2 นาที · ลิงก์จอนี้: ' + esc(APP_URL) + '#board · โหมดทีวี: ' + esc(APP_URL) + '#boardtv</div></div>';
   Array.prototype.forEach.call(document.querySelectorAll('[data-bdf]'), function (b) { b.onclick = function () { BD.f = b.getAttribute('data-bdf'); store('h9pl_bd_f', BD.f); renderBoard(); }; });
   Array.prototype.forEach.call(document.querySelectorAll('[data-bdl]'), function (b) { b.onclick = function () { BD.line = b.getAttribute('data-bdl'); store('h9pl_bd_line', BD.line); renderBoard(); }; });
   $('bdSort').onclick = function () { BD.sort = BD.sort === 'urgent' ? 'route' : 'urgent'; store('h9pl_bd_sort', BD.sort); renderBoard(); };
@@ -3810,7 +3812,7 @@ function renderBoard() {
     b.onclick = function (e) {
       var c = b.getAttribute('data-bd'), set = e.target.closest && e.target.closest('[data-bdset]');
       if (set) { e.stopPropagation(); openRefillItem(all.filter(function (r) { return r.code === c; })[0]); return; }
-      delete BD.fresh[c]; openMpRefill(all.filter(function (r) { return r.code === c; })[0]); };   // กดการ์ด → ไปเติมใน Material Planner (CK032) เลย
+      delete BD.fresh[c]; openOhForm(all.filter(function (r) { return r.code === c; })[0]); };   // กดการ์ด → ฟอร์มเติมสต็อค H9 (CK032) ในหน้านี้เลย
   });
 }
 // ---- 📺 โหมดทีวีของ Dashboard เติมพาร์ท: แสดงผลอย่างเดียว ไม่มีหน้าต่างเด้งให้กด · ลิงก์ ...#boardtv ----
@@ -3881,12 +3883,104 @@ function mpRefillUrl(r) {
     (partSpec(r.code, r.p) ? '&spec=' + encodeURIComponent(partSpec(r.code, r.p)) : '') + (r.locs && r.locs[0] ? '&loc=' + encodeURIComponent(shortLoc(r.locs[0])) : '');
 }
 function openMpRefill(r) { if (!r || BD.tv) return; var w = window.open(mpRefillUrl(r), 'h9mp'); try { if (w) w.focus(); } catch (e) { /* */ } }
+// ---------- 🔄 เติมสต็อค H9 (CK032) จากหน้านี้: บันทึกลงชีต H9Replenish ของ Material Planner (ผ่าน Apps Script ของ H9) ----------
+// รายชื่อผู้จ่าย (Warehouse) จาก PartRequisitionsSeed ของ Material Planner
+var OHF = { staff: jget('h9pl_ohstaff') || [], staffAt: 0 };
+function loadOhStaff() {
+  if (OHF.staffAt && Date.now() - OHF.staffAt < 3600000) return Promise.resolve(OHF.staff);
+  return fetch(MP_URL + 'PartRequisitionsSeed.js?t=' + Math.floor(Date.now() / 3600000)).then(function (x) { return x.ok ? x.text() : ''; }).then(function (t) {
+    var m = /"issuers"\s*:\s*(\[[^\]]*\])/.exec(t || ''); t = null;
+    if (m) { try { var a = JSON.parse(m[1]).filter(function (n) { return n && !/^เจ้าหน้าที่คลัง/.test(n); }); if (a.length) { OHF.staff = a; jset('h9pl_ohstaff', a); } } catch (e) { /* */ } }
+    OHF.staffAt = Date.now(); return OHF.staff;
+  }).catch(function () { return OHF.staff; });
+}
+// Bin ต้นทางจากยอด Kingdee (นอก H9 / 线边库 / ชำรุด / Sealed) → [{ bin, wh, qty, lot }] เรียงยอดมาก→น้อย
+function ohSrcBins(code) {
+  var m = {};
+  (KD.rows[code] || []).forEach(function (r) {
+    if (!kdUsable(r) || kdIsH9(r) || r[3] === KD_LINE_WH || /H9|CK032|sealed/i.test(r[3])) return;
+    var k = r[4] + '|' + r[3], x = m[k] = m[k] || { bin: r[4] || '-', wh: r[3], qty: 0, lots: [] };
+    x.qty = r3(x.qty + r[1]); if (r[0] && x.lots.indexOf(r[0]) < 0) x.lots.push(r[0]);
+  });
+  return Object.keys(m).map(function (k) { var x = m[k]; x.lot = x.lots.slice(0, 2).join(', '); return x; }).sort(function (a, b) { return b.qty - a.qty; }).slice(0, 10);
+}
+function openOhForm(r) {
+  if (!r || BD.tv) return;
+  if (!apiUrl()) { toast('ยังไม่ได้ต่อ Google Sheet'); return; }
+  var name = r.p ? r.p.name : extraName(r.code), spec = partSpec(r.code, r.p), unit = r.unit || 'PCS', bins = ohSrcBins(r.code);
+  var h9Loc = r.locs.map(function (l) { return 'H9-' + shortLoc(l); }).join(', ');
+  var last = jget('h9pl_ohlast') || {}, repId = 'H9R-' + new Date().toISOString().slice(0, 10).replace(/-/g, '') + '-' + Math.floor(10000 + Math.random() * 90000);
+  function staffOpts() { return '<option value="">-- เลือกผู้ทำรายการ --</option>' + OHF.staff.map(function (n) { return '<option' + (n === last.staff ? ' selected' : '') + '>' + esc(n) + '</option>'; }).join(''); }
+  openModal('<h3>🔄 เติมสต็อค H9 (CK032)</h3>' +
+    '<div class="ohf-part"><b>' + esc(r.code) + '</b>' + specTag(r.code, r.p) + '<div class="small">' + esc(name) + '</div><div class="small">📍 ช่องใน H9: <b>' + esc(h9Loc || '–') + '</b></div>' +
+      '<div class="small muted">ใช้ไป ' + esc(fmtQ(r.used)) + ' · เติมแล้ว ' + esc(fmtQ(r.refill)) + ' · ค้างเติม ' + esc(fmtQ(Math.max(0, r.gap || 0))) + (r.pack ? ' · Packing ' + esc(fmtQ(r.pack)) : '') + '</div></div>' +
+    '<div class="pkq"><label for="ohQty">จำนวนรวมที่ย้ายเข้า CK032 (' + esc(unit) + ')</label><div class="pkq-in"><button type="button" class="btn" id="ohMinus">−' + (r.pack ? esc(fmtQ(r.pack)) : '') + '</button>' +
+      '<input id="ohQty" type="number" inputmode="decimal" min="0" step="any" value="' + esc(r.fill ? fmtQ(r.fill) : '') + '"><button type="button" class="btn" id="ohPlus">+' + (r.pack ? esc(fmtQ(r.pack)) : '') + '</button></div></div>' +
+    '<div class="ohf-h">📍 Bin ต้นทาง (ยอด Kingdee' + (KD.snap ? ' ณ ' + esc(kdWhen(KD.snap)) : '') + ')</div>' +
+    '<div id="ohBins">' + (bins.length ? bins.map(function (b, i) {
+      return '<div class="ohf-bin"><div><b>' + esc(b.bin) + '</b> <span class="small muted">[' + esc(kdShortWh(b.wh)) + ']</span><div class="small">มี ' + esc(kdFmt(b.qty)) + (b.lot ? ' · Lot ' + esc(b.lot) : '') + '</div></div>' +
+        '<input type="number" inputmode="decimal" min="0" step="any" data-ohb="' + i + '" placeholder="0"></div>';
+    }).join('') : '<div class="small muted">ไม่พบสต็อกนอก H9 ใน Kingdee — พิมพ์ Bin เองด้านล่าง</div>') +
+      '<div class="ohf-bin"><input type="text" id="ohOtherBin" placeholder="Bin อื่น (พิมพ์เอง)" maxlength="40"><input type="number" inputmode="decimal" min="0" step="any" id="ohOtherQty" placeholder="0"></div></div>' +
+    '<div id="ohSum" class="small"></div>' +
+    '<div class="ohf-row"><label>กะ <select id="ohShift"><option value="A"' + (last.shift !== 'B' ? ' selected' : '') + '>กะ A</option><option value="B"' + (last.shift === 'B' ? ' selected' : '') + '>กะ B</option></select></label>' +
+      '<label>ผู้ทำรายการ (Warehouse) <select id="ohStaff">' + staffOpts() + '</select></label></div>' +
+    '<input id="ohNote" class="ed-note" type="text" maxlength="150" placeholder="หมายเหตุ (ไม่บังคับ)">' +
+    '<div class="small muted">บันทึกลงชีต H9Replenish ของ Material Planner (สถานะ: บันทึกแล้ว ยังไม่กด Transfer) → ไปกด "🚀 กด Transfer เข้า CK032" ใน Material Planner ตามเดิม · ' +
+      '<a href="' + esc(mpRefillUrl(r)) + '" target="h9mp" rel="noopener">เปิดใน Material Planner แทน</a></div>' +
+    '<div id="ohMsg"></div>' +
+    '<div class="actions"><button class="btn" id="ohNo">ปิด</button><button class="btn ck-yes" id="ohOk">💾 บันทึกรายการ</button></div>');
+  if (!OHF.staff.length || !OHF.staffAt) loadOhStaff().then(function () { var s = $('ohStaff'); if (s && OHF.staff.length) { var v = s.value; s.innerHTML = staffOpts(); if (v) s.value = v; } });
+  var ins = Array.prototype.slice.call(document.querySelectorAll('[data-ohb]'));
+  function total() { return Number($('ohQty').value) || 0; }
+  function alloc() {   // กระจายยอดลง Bin ที่มีของมากสุดก่อน (แก้เองได้)
+    var left = total();
+    ins.forEach(function (x) { var b = bins[+x.getAttribute('data-ohb')], q = Math.min(left, b.qty); x.value = q > 0 ? r3(q) : ''; left = r3(left - Math.max(0, q)); });
+    if (!ins.length) $('ohOtherQty').value = left > 0 ? left : '';
+    sum();
+  }
+  function picked() {
+    var L = ins.map(function (x) { var b = bins[+x.getAttribute('data-ohb')]; return { location: b.bin, qty: Number(x.value) || 0, lot: b.lots.length === 1 ? b.lots[0] : '', max: b.qty }; });
+    var ob = $('ohOtherBin').value.trim(); if (ob) L.push({ location: ob, qty: Number($('ohOtherQty').value) || 0, lot: '' });
+    return L.filter(function (l) { return l.qty > 0; });
+  }
+  function sum() {
+    var L = picked(), s = r3(L.reduce(function (t, l) { return t + l.qty; }, 0)), t = total(), over = L.filter(function (l) { return l.max && l.qty > l.max; })[0];
+    $('ohSum').innerHTML = over ? '<span class="neg">⚠️ ' + esc(over.location) + ' ใส่ ' + esc(fmtQ(over.qty)) + ' เกินยอด Kingdee (' + esc(kdFmt(over.max)) + ')</span>'
+      : 'รวมจาก Bin <b>' + esc(fmtQ(s)) + '</b> / ' + esc(fmtQ(t)) + ' ' + esc(unit) + (Math.abs(s - t) < 1e-6 && t > 0 ? ' ✅' : ' <span class="neg">' + (s < t ? 'ยังขาด ' + esc(fmtQ(r3(t - s))) : 'เกิน ' + esc(fmtQ(r3(s - t)))) + '</span>');
+    return { L: L, s: s, t: t, over: over };
+  }
+  $('ohQty').oninput = alloc;
+  $('ohMinus').onclick = function () { $('ohQty').value = Math.max(0, r3(total() - (r.pack || 1))); alloc(); };
+  $('ohPlus').onclick = function () { $('ohQty').value = r3(total() + (r.pack || 1)); alloc(); };
+  ins.forEach(function (x) { x.oninput = sum; }); $('ohOtherQty').oninput = sum; $('ohOtherBin').oninput = sum;
+  alloc();
+  $('ohNo').onclick = closeModal;
+  $('ohOk').onclick = function () {
+    var S = sum(), staff = $('ohStaff').value, msg = function (t) { $('ohMsg').innerHTML = '<div class="msg warn small">' + t + '</div>'; };
+    if (!(S.t > 0)) return msg('ใส่จำนวนรวม');
+    if (!S.L.length) return msg('ใส่จำนวนใน Bin ต้นทางอย่างน้อย 1 ช่อง');
+    if (S.over) return msg('จำนวนเกินยอด Kingdee ใน Bin ' + esc(S.over.location));
+    if (Math.abs(S.s - S.t) > 1e-6) return msg('ยอดรวมจาก Bin (' + esc(fmtQ(S.s)) + ') ไม่เท่ากับจำนวนรวม (' + esc(fmtQ(S.t)) + ')');
+    if (!staff) return msg('เลือกผู้ทำรายการ (Warehouse)');
+    var btn = this; btn.disabled = true; btn.textContent = '⏳ กำลังบันทึก…';
+    jset('h9pl_ohlast', { staff: staff, shift: $('ohShift').value });
+    api('saveOhRefill', { repId: repId, code: r.code, name: name, spec: spec, qty: S.t, unit: unit, shift: $('ohShift').value, staff: staff, note: $('ohNote').value, h9Loc: h9Loc,
+      locs: S.L.map(function (l) { return { location: l.location, qty: l.qty, lot: l.lot }; }) }, userName()).then(function (d) {
+      closeModal(); toast('✅ บันทึกเติม ' + r.code + ' × ' + fmtQ(S.t) + ' แล้ว (' + ((d && d.repId) || repId) + ') — ไปกด Transfer ใน Material Planner', 5000);
+      loadOhRefill(true).then(function () { renderRefillIfActive(); renderUsageIfActive(); });
+    }, function (e) {
+      btn.disabled = false; btn.textContent = '💾 บันทึกรายการ';
+      msg(esc(/ไม่รู้จักคำสั่ง/.test(e.message) ? 'เซิร์ฟเวอร์ยังไม่อัปเดต รอสักครู่แล้วลองใหม่' : e.message));
+    });
+  };
+}
 function openRefillItem(r) {
   if (BD.tv) return;   // โหมดทีวี: ไม่เปิดหน้าต่างให้กด
   if (!r) return;
   var y = window.scrollY;
   openModal('<h3>🚚 ' + esc(r.code) + specTag(r.code, r.p) + '</h3><div>' + esc(r.p ? r.p.name : extraName(r.code)) + ' · ' + r.locs.map(shortLoc).join(', ') + '</div>' +
-    '<a class="btn ck-yes rf-mp" href="' + esc(mpRefillUrl(r)) + '" target="h9mp" rel="noopener">🔄 เติมใน Material Planner (CK032)' + (r.fill ? ' · ' + esc(fmtQ(r.fill)) + ' ' + esc(r.unit) : '') + '</a>' +
+    '<button class="btn ck-yes rf-mp" id="rfOhGo">🔄 เติมสต็อค H9 (CK032)' + (r.fill ? ' · ' + esc(fmtQ(r.fill)) + ' ' + esc(r.unit) : '') + '</button>' +
     '<div class="rf-nums"><span>ใช้ไป <b>' + esc(fmtQ(r.used)) + '</b></span><span>เติมแล้ว <b>' + esc(fmtQ(r.refill)) + '</b></span><span>ค้างเติม <b>' + esc(fmtQ(Math.max(0, r.gap))) + '</b></span><span>คงเหลือ <b>' + esc(fmtQ(r.onhand)) + '</b></span><span>จอง <b>' + esc(fmtQ(r.resv)) + '</b></span></div>' +
     '<div class="small muted">ยอดเติม = ใช้ไป (ผลิตจริงตาม BOM ตั้งแต่นับ ' + esc(fmtTime(r.t0)) + ') − เติมแล้ว · มี Packing → เติมเมื่อใช้ครบแพ็ค · ไม่มี Packing → เติมตามยอดที่ใช้</div>' +
     '<div class="small muted">' + esc(rfBaseTxt(r)) + ' (' + esc(fmtTime(r.t0)) + ') − ใช้จริง ' + esc(fmtQ(r.used)) + ' + เติม ' + esc(rfRefillTxt(r)) + (r.adj ? ' · ปรับ ' + esc(fmtQ(r.adj)) : '') + (r.kd != null ? ' · Kingdee ช่องนี้ ' + esc(kdFmt(r.kd)) : '') + '</div>' +
@@ -3920,6 +4014,7 @@ function openRefillItem(r) {
   $('rfMinus').onclick = function () { step(-1); };
   $('rfPlus').onclick = function () { step(1); };
   $('rfNo').onclick = closeModal;
+  $('rfOhGo').onclick = function () { openOhForm(r); };
   $('rfCam').onclick = function () {
     var note = $('rfNote').value, sum = Number($('rfQty').value) || 0;
     openCameraScanner(function (text) {
