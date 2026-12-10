@@ -817,3 +817,11 @@ body.tv-on { overflow: hidden; }
 .npk-i .small{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 .npk-i .muted{flex-basis:auto}
 .npk-sp{font-size:12px;color:#64748b}
+/* ตารางสรุปการใช้ Part: เลื่อนซ้าย-ขวาเฉพาะในกรอบ ไม่ให้ทั้งหน้าถูกขยาย/เลื่อนข้างบนมือถือ */
+.us-tw { width: 100%; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.us-tw .us-t { margin-top: 8px; }
+.us-more { display: block; width: 100%; margin-top: 10px; }
+@media (max-width: 520px) {
+  .us-t th, .us-t td { padding: 6px 5px; font-size: 13px; }
+  .us-t td .small { font-size: 11px; }
+}

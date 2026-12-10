@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261210-1052'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261210-1347'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -4130,7 +4130,16 @@ function loadUsage() {
   US.loading = true; renderUsageIfActive();
   Promise.all([loadBarcodeLog(), loadWh().catch(function () {}), kdFresh(), apiUrl() ? loadRefill(false) : null, loadOhRefill(false)]).then(function () { US.loading = false; renderUsageIfActive(); }, function () { US.loading = false; renderUsageIfActive(); });
 }
-function renderUsageIfActive() { if (S.tab === 'usage' && $('modal').classList.contains('hidden') && !(document.activeElement && document.activeElement.id === 'usQ')) renderUsage(); }
+// มือถือ: วาดหน้าใหม่ระหว่างผู้ใช้กำลังเลื่อน/แตะ ทำให้จอกระตุกและแถวหาย → เลื่อนไปวาดหลังหยุดเลื่อน 3 วินาที
+var US_SCROLL_T = 0, US_DEFER = 0;
+window.addEventListener('scroll', function () { US_SCROLL_T = Date.now(); }, { passive: true });
+document.addEventListener('touchmove', function () { US_SCROLL_T = Date.now(); }, { passive: true });
+function renderUsageIfActive() {
+  if (S.tab !== 'usage' || !$('modal').classList.contains('hidden') || (document.activeElement && document.activeElement.id === 'usQ')) return;
+  var idle = Date.now() - US_SCROLL_T;
+  if (idle < 3000) { if (!US_DEFER) US_DEFER = setTimeout(function () { US_DEFER = 0; renderUsageIfActive(); }, 3000 - idle + 50); return; }
+  renderUsage();
+}
 setInterval(function () { if (S.tab === 'usage' && !document.hidden) loadUsage(); }, 120000);
 // ยอด On-hand (บันทึกแล้วเห็นทันที) ดึงถี่กว่า: ทุก 30 วินาที
 setInterval(function () { if (S.tab === 'usage' && !document.hidden) loadOhRefill(false).then(renderUsageIfActive); }, 30000);
@@ -4211,6 +4220,9 @@ function renderUsage() {
     var on = US.sort === k;
     return '<th class="us-sort' + (num ? ' n' : '') + (on ? ' on' : '') + '" data-uss="' + k + '">' + label + ' <span class="us-ar">' + (on ? (US.dir === 'desc' ? '▼' : '▲') : '⇅') + '</span></th>';
   }
+  // มือถือ: แสดงทีละ 60 แถว (ตาราง 300+ แถวทำให้ Safari วาดไม่ทัน/ค้าง) · จอใหญ่ (TV/PC) แสดงทั้งหมด
+  var nShow = parts.length, cap = window.innerWidth < 900 ? (US.max || 60) : 0;
+  if (cap && parts.length > cap) parts = parts.slice(0, cap);
   var lbl = { today: 'วันนี้', yday: 'เมื่อวาน', '7d': '7 วัน', month: 'เดือนนี้', custom: 'เลือกวัน' };
   var rangeTxt = usYmd(C.R[0]) === usYmd(C.R[1] - 1) ? usYmd(C.R[0]) : usYmd(C.R[0]) + ' ถึง ' + usYmd(C.R[1] - 1);
   var nb = Object.keys(C.noBom);
@@ -4233,14 +4245,14 @@ function renderUsage() {
     (nb.length ? '<div class="msg warn small">⚠ ไม่พบ BOM ของ ' + nb.map(function (m) { return esc(m) + ' (' + C.noBom[m] + ' ตัว)'; }).join(', ') + ' — ยังไม่นับ Part ของ Model นี้</div>' : '') +
     '<div class="seg rf-seg"><button data-usv="part"' + (US.view !== 'job' ? ' class="active"' : '') + '>📦 ราย Part</button><button data-usv="job"' + (US.view === 'job' ? ' class="active"' : '') + '>🧾 ราย Job</button></div>' +
     (US.view === 'job' ?
-      (C.jobs.length ? '<table class="us-t"><tr><th>Job</th><th>Model</th><th>Line</th><th class="n">ผลิต</th><th>เวลา</th></tr>' + C.jobs.map(function (j) {
-        return '<tr><td>' + esc(j.job || '-') + '</td><td>' + esc(j.model) + (j.bom ? '' : ' <span class="small" style="color:var(--red)">ไม่มี BOM</span>') + '</td><td>' + esc(j.line || '-') + '</td><td class="n"><b>' + j.n.toLocaleString() + '</b></td><td class="small">' + esc(fmtTime(j.first)) + ' – ' + esc(fmtTime(j.last).slice(-5)) + '</td></tr>'; }).join('') + '</table>'
+      (C.jobs.length ? '<div class="us-tw"><table class="us-t"><tr><th>Job</th><th>Model</th><th>Line</th><th class="n">ผลิต</th><th>เวลา</th></tr>' + C.jobs.map(function (j) {
+        return '<tr><td>' + esc(j.job || '-') + '</td><td>' + esc(j.model) + (j.bom ? '' : ' <span class="small" style="color:var(--red)">ไม่มี BOM</span>') + '</td><td>' + esc(j.line || '-') + '</td><td class="n"><b>' + j.n.toLocaleString() + '</b></td><td class="small">' + esc(fmtTime(j.first)) + ' – ' + esc(fmtTime(j.last).slice(-5)) + '</td></tr>'; }).join('') + '</table></div>'
         : '<div class="muted">ไม่มียอดผลิตในช่วงนี้</div>') :
       '<input id="usQ" class="ed-note" type="search" placeholder="ค้นหา รหัส / ชื่อ / ช่อง" value="' + esc(US.q || '') + '">' +
       '<div class="filters us-sign">ผลต่าง: ' + [['', 'ทั้งหมด', nAll], ['neg', '🔴 ติดลบ', nNeg], ['pos', '🟢 ติดบวก', nPos]].map(function (o) {
         return '<button class="fchip' + ((US.sign || '') === o[0] ? ' active' : '') + '" data-ussg="' + o[0] + '">' + o[1] + ' <small>' + o[2] + '</small></button>'; }).join('') +
         (US.sort ? '<button class="fchip" id="usSortX" title="กลับเป็นลำดับเดิม">✕ ล้างการเรียง</button>' : '') + '</div>' +
-      (parts.length ? '<table class="us-t"><tr>' + th('loc', 'ช่อง') + th('code', 'Part') + th('qty', 'ใช้ไป', 1) + th('oh', 'On-hand เติม', 1) + th('kd', 'Kingdee เติม', 1) + th('diff', 'ต่าง', 1) + '</tr>' + parts.map(function (x) {
+      (parts.length ? '<div class="us-tw"><table class="us-t"><tr>' + th('loc', 'ช่อง') + th('code', 'Part') + th('qty', 'ใช้ไป', 1) + th('oh', 'On-hand เติม', 1) + th('kd', 'Kingdee เติม', 1) + th('diff', 'ต่าง', 1) + '</tr>' + parts.map(function (x) {
         var by = Object.keys(x.by).sort(function (a, b) { return x.by[b] - x.by[a]; });
         return '<tr><td><span class="pk-loc">' + esc(x.loc ? shortLoc(x.loc) : '–') + '</span></td><td><b>' + esc(x.code) + '</b>' + specTag(x.code, x.p) + ' <span class="small">' + esc(x.name) + '</span>' +
           (by.length ? '<div class="small muted">' + by.map(function (m) { return esc(m) + ' ' + esc(fmtQ(x.by[m])); }).join(' · ') + '</div>' : '') + '</td>' +
@@ -4249,7 +4261,8 @@ function renderUsage() {
               (x.ohW ? '<div class="small" style="color:#c26b00">รอโอน ' + esc(fmtQ(x.ohW)) + '</div>' : '') + (x.ohF ? '<div class="small" style="color:var(--red)">โอนไม่ได้ ' + esc(fmtQ(x.ohF)) + '</div>' : '')
             : '<span class="muted">' + (OHR.rows ? '0' : '–') + '</span>') + '</td>' +
           '<td class="n">' + (x.kd ? '<b>' + esc(fmtQ(x.kd)) + '</b>' : '<span class="muted">0</span>') + (x.fillOh ? '<div class="small" style="color:#c26b00">⏳ รอ Kingdee อัปเดต</div>' : '') + (x.app ? '<div class="small muted">แอป ' + esc(fmtQ(x.app)) + '</div>' : '') + '</td>' +
-          '<td class="n ' + (x.diff < 0 ? 'us-neg' : x.diff > 0 ? 'us-pos' : '') + '">' + (x.diff > 0 ? '+' : '') + esc(fmtQ(x.diff)) + '</td></tr>'; }).join('') + '</table>'
+          '<td class="n ' + (x.diff < 0 ? 'us-neg' : x.diff > 0 ? 'us-pos' : '') + '">' + (x.diff > 0 ? '+' : '') + esc(fmtQ(x.diff)) + '</td></tr>'; }).join('') + '</table></div>' +
+        (nShow > parts.length ? '<button class="btn us-more" id="usMore">แสดงเพิ่ม (แสดง ' + parts.length + ' จาก ' + nShow + ' รายการ)</button>' : '')
         : '<div class="muted">' + (C.units ? 'ไม่พบ Part' : 'ไม่มียอดผลิตในช่วงนี้') + '</div>')) +
     '<div class="small muted" style="margin-top:8px">ใช้ไป = จำนวนที่สแกน OK ในระบบ Barcode (Job-order-tracking) × จำนวนต่อชิ้นใน BOM · On-hand เติม = ยอดที่คลังขอเติม H9 (CK032) ใน Material Planner (นับตามเวลาขอ ไม่รวมที่ยกเลิก) · Kingdee เติม = ยอดใน H9组装-线边库 ที่เพิ่มขึ้นระหว่างรอบซิงก์ (โอนเข้า) · ต่าง = On-hand เติม − ใช้ไป (ไม่รวมรายการที่โอนไม่ได้ · ติดลบ = เติมน้อยกว่าที่ใช้)</div>' +
   '</div>';
@@ -4266,7 +4279,12 @@ function renderUsage() {
   Array.prototype.forEach.call(document.querySelectorAll('[data-usl]'), function (b) { b.onclick = function () { US.line = b.getAttribute('data-usl'); save(); renderUsage(); }; });
   Array.prototype.forEach.call(document.querySelectorAll('[data-usv]'), function (b) { b.onclick = function () { US.view = b.getAttribute('data-usv'); save(); renderUsage(); }; });
   if ($('usFrom')) { $('usFrom').onchange = function () { US.from = this.value; save(); renderUsage(); }; $('usTo').onchange = function () { US.to = this.value; save(); renderUsage(); }; }
-  if ($('usQ')) $('usQ').oninput = function () { US.q = this.value; save(); var pos = this.selectionStart; renderUsage(); var i = $('usQ'); i.focus(); try { i.setSelectionRange(pos, pos); } catch (e) { /* */ } };
+  if ($('usQ')) $('usQ').oninput = function () {
+    var el = this; US.q = el.value; US.max = 0; clearTimeout(US.qT);
+    // พิมพ์ทีละตัวไม่ต้องวาดใหม่ทุกครั้ง (มือถือหน่วง) → รอหยุดพิมพ์ 300ms
+    US.qT = setTimeout(function () { save(); var pos = el.selectionStart; renderUsage(); var i = $('usQ'); i.focus(); try { i.setSelectionRange(pos, pos); } catch (e) { /* */ } }, 300);
+  };
+  if ($('usMore')) $('usMore').onclick = function () { US.max = (US.max || 60) + 100; renderUsage(); };
   $('usRe').onclick = function () { BC.at = 0; loadOhRefill(true).then(renderUsageIfActive); loadUsage(); };
   $('usFull').onclick = function () { try { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(function () {}); } catch (e) { /* ไม่รองรับ */ } };
   $('usXl').onclick = function () {
