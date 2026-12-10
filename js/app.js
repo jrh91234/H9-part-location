@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261210-0741'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261210-0744'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -4017,6 +4017,23 @@ function renderUsage() {
   if (!BC.jobs && !BC.loading && !US.loading && !BC.err) setTimeout(loadUsage, 0);
   var C = usCompute(), q = String(US.q || '').trim().toUpperCase();
   var parts = q ? C.parts.filter(function (x) { return (x.code + ' ' + x.name + ' ' + partSpec(x.code, x.p) + ' ' + shortLoc(x.loc)).toUpperCase().indexOf(q) >= 0; }) : C.parts;
+  // กรองตามผลต่าง (ติดลบ / ติดบวก) + เรียงตามหัวคอลัมน์ (กดซ้ำ = สลับ น้อย→มาก / มาก→น้อย)
+  var nNeg = parts.filter(function (x) { return x.diff < 0; }).length, nPos = parts.filter(function (x) { return x.diff > 0; }).length, nAll = parts.length;
+  if (US.sign === 'neg') parts = parts.filter(function (x) { return x.diff < 0; });
+  else if (US.sign === 'pos') parts = parts.filter(function (x) { return x.diff > 0; });
+  var SK = { loc: function (x) { return x.loc ? shortLoc(x.loc) : '\uffff'; }, code: function (x) { return x.code; }, qty: function (x) { return x.qty; }, oh: function (x) { return x.oh || 0; }, kd: function (x) { return x.kd || 0; }, diff: function (x) { return x.diff; } };
+  if (US.sort && SK[US.sort]) {
+    var kf = SK[US.sort], dir = US.dir === 'desc' ? -1 : 1;
+    parts = parts.slice().sort(function (a, b) {
+      var va = kf(a), vb = kf(b);
+      if (typeof va === 'string') return dir * va.localeCompare(vb, undefined, { numeric: true });
+      return dir * (va - vb) || (a.code < b.code ? -1 : 1);
+    });
+  }
+  function th(k, label, num) {
+    var on = US.sort === k;
+    return '<th class="us-sort' + (num ? ' n' : '') + (on ? ' on' : '') + '" data-uss="' + k + '">' + label + ' <span class="us-ar">' + (on ? (US.dir === 'desc' ? '▼' : '▲') : '⇅') + '</span></th>';
+  }
   var lbl = { today: 'วันนี้', yday: 'เมื่อวาน', '7d': '7 วัน', month: 'เดือนนี้', custom: 'เลือกวัน' };
   var rangeTxt = usYmd(C.R[0]) === usYmd(C.R[1] - 1) ? usYmd(C.R[0]) : usYmd(C.R[0]) + ' ถึง ' + usYmd(C.R[1] - 1);
   var nb = Object.keys(C.noBom);
@@ -4043,7 +4060,10 @@ function renderUsage() {
         return '<tr><td>' + esc(j.job || '-') + '</td><td>' + esc(j.model) + (j.bom ? '' : ' <span class="small" style="color:var(--red)">ไม่มี BOM</span>') + '</td><td>' + esc(j.line || '-') + '</td><td class="n"><b>' + j.n.toLocaleString() + '</b></td><td class="small">' + esc(fmtTime(j.first)) + ' – ' + esc(fmtTime(j.last).slice(-5)) + '</td></tr>'; }).join('') + '</table>'
         : '<div class="muted">ไม่มียอดผลิตในช่วงนี้</div>') :
       '<input id="usQ" class="ed-note" type="search" placeholder="ค้นหา รหัส / ชื่อ / ช่อง" value="' + esc(US.q || '') + '">' +
-      (parts.length ? '<table class="us-t"><tr><th>ช่อง</th><th>Part</th><th class="n">ใช้ไป</th><th class="n">On-hand เติม</th><th class="n">Kingdee เติม</th><th class="n">ต่าง</th></tr>' + parts.map(function (x) {
+      '<div class="filters us-sign">ผลต่าง: ' + [['', 'ทั้งหมด', nAll], ['neg', '🔴 ติดลบ', nNeg], ['pos', '🟢 ติดบวก', nPos]].map(function (o) {
+        return '<button class="fchip' + ((US.sign || '') === o[0] ? ' active' : '') + '" data-ussg="' + o[0] + '">' + o[1] + ' <small>' + o[2] + '</small></button>'; }).join('') +
+        (US.sort ? '<button class="fchip" id="usSortX" title="กลับเป็นลำดับเดิม">✕ ล้างการเรียง</button>' : '') + '</div>' +
+      (parts.length ? '<table class="us-t"><tr>' + th('loc', 'ช่อง') + th('code', 'Part') + th('qty', 'ใช้ไป', 1) + th('oh', 'On-hand เติม', 1) + th('kd', 'Kingdee เติม', 1) + th('diff', 'ต่าง', 1) + '</tr>' + parts.map(function (x) {
         var by = Object.keys(x.by).sort(function (a, b) { return x.by[b] - x.by[a]; });
         return '<tr><td><span class="pk-loc">' + esc(x.loc ? shortLoc(x.loc) : '–') + '</span></td><td><b>' + esc(x.code) + '</b>' + specTag(x.code, x.p) + ' <span class="small">' + esc(x.name) + '</span>' +
           (by.length ? '<div class="small muted">' + by.map(function (m) { return esc(m) + ' ' + esc(fmtQ(x.by[m])); }).join(' · ') + '</div>' : '') + '</td>' +
@@ -4056,7 +4076,11 @@ function renderUsage() {
         : '<div class="muted">' + (C.units ? 'ไม่พบ Part' : 'ไม่มียอดผลิตในช่วงนี้') + '</div>')) +
     '<div class="small muted" style="margin-top:8px">ใช้ไป = จำนวนที่สแกน OK ในระบบ Barcode (Job-order-tracking) × จำนวนต่อชิ้นใน BOM · On-hand เติม = ยอดที่คลังขอเติม H9 (CK032) ใน Material Planner (นับตามเวลาขอ ไม่รวมที่ยกเลิก) · Kingdee เติม = ยอดใน H9组装-线边库 ที่เพิ่มขึ้นระหว่างรอบซิงก์ (โอนเข้า) · ต่าง = On-hand เติม − ใช้ไป (ไม่รวมรายการที่โอนไม่ได้ · ติดลบ = เติมน้อยกว่าที่ใช้)</div>' +
   '</div>';
-  function save() { var o = {}; ['p', 'from', 'to', 'line', 'view', 'q'].forEach(function (k) { o[k] = US[k]; }); jset('h9pl_usage', o); }
+  function save() { var o = {}; ['p', 'from', 'to', 'line', 'view', 'q', 'sign', 'sort', 'dir'].forEach(function (k) { o[k] = US[k]; }); jset('h9pl_usage', o); }
+  Array.prototype.forEach.call(document.querySelectorAll('[data-ussg]'), function (b) { b.onclick = function () { US.sign = b.getAttribute('data-ussg'); save(); renderUsage(); }; });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-uss]'), function (b) { b.onclick = function () {
+    var k = b.getAttribute('data-uss'); if (US.sort === k) US.dir = US.dir === 'desc' ? 'asc' : 'desc'; else { US.sort = k; US.dir = 'asc'; } save(); renderUsage(); }; });
+  if ($('usSortX')) $('usSortX').onclick = function () { US.sort = ''; US.dir = ''; save(); renderUsage(); };
   Array.prototype.forEach.call(document.querySelectorAll('[data-usp]'), function (b) { b.onclick = function () { US.p = b.getAttribute('data-usp'); save(); renderUsage(); }; });
   Array.prototype.forEach.call(document.querySelectorAll('[data-usl]'), function (b) { b.onclick = function () { US.line = b.getAttribute('data-usl'); save(); renderUsage(); }; });
   Array.prototype.forEach.call(document.querySelectorAll('[data-usv]'), function (b) { b.onclick = function () { US.view = b.getAttribute('data-usv'); save(); renderUsage(); }; });
