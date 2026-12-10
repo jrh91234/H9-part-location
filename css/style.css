@@ -761,7 +761,7 @@ body.tv-on { overflow: hidden; }
 /* 📺 จอกว้าง / ทีวี: หน้าสรุปการใช้ Part + แดชบอร์ด ใช้เต็มความกว้างจอ (ปกติจำกัด 720px สำหรับมือถือ) */
 @media (min-width: 1000px) {
   body[data-tab="usage"] main, body[data-tab="board"] main, body[data-tab="dash"] main, body[data-tab="refill"] main { max-width: none; padding-left: 2vw; padding-right: 2vw; }
-  body[data-tab="usage"] .bd-kpi { grid-template-columns: repeat(5, 1fr); }
+  body[data-tab="usage"] .bd-kpi { grid-template-columns: repeat(6, 1fr); }
 }
 @media (min-width: 1400px) {
   body[data-tab="usage"] .bd-head > b { font-size: clamp(20px, 1.6vw, 36px); }
