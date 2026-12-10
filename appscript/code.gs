@@ -1170,8 +1170,7 @@ function getRefillData() {
 /** Packing ล่าสุดต่อ Part จากการนับสต๊อก (ชิ้น/กล่อง หรือ ชิ้น/ถุง) → { code: { per, at, loc } } ใช้ปัดยอดเติมให้เต็มแพ็ค */
 function readPacks_() {
   const sh = stkCntSheet_(), n = sh.getLastRow() - 1, out = {};
-  if (n <= 0) return out;
-  sh.getRange(2, 1, n, 12).getValues().forEach(function (r) {
+  if (n > 0) sh.getRange(2, 1, n, 12).getValues().forEach(function (r) {   // ไม่มีการนับเลย ก็ยังต้องใช้ Packing ที่แก้เอง (ด้านล่าง)
     const code = String(r[3]).trim().toUpperCase(); if (!code) return;
     let per = Number(r[7]) || 0;
     if (!per) { const c = parseCalc_(r[9]); per = c ? Number(c.per) || 0 : 0; }
