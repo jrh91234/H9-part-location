@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261210-1042'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261210-1052'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -657,7 +657,7 @@ function showDetail(p) {
   Array.prototype.forEach.call(document.querySelectorAll('[data-copy]'), function (b) {
     b.onclick = function () { copy(b.getAttribute('data-copy')); };
   });
-  $('dClose').onclick = closeModal;
+  $('dClose').onclick = function () { closeModal(); if (S.tab === 'map') renderRefillIfActive(); };
   bindDPack(p);
   if (!RF.data && apiUrl()) loadRefill(false).then(function () { if ($('dPack') && !$('dPackIn')) { $('dPack').innerHTML = dPackHtml(p); bindDPack(p); } });
   $('dEdit').onclick = function () { closeModal(); openSlotPicker(p); };
@@ -760,7 +760,7 @@ function renderMap() {
     rackHtml(S.mark, true) +
     '<div class="lv-pick">' + LV_LIST.map(function (l) { return '<button data-pl="' + l + '" class="' + (l === lv ? 'active' : '') + '">L' + l + '</button>'; }).join('') + '</div>' +
     '<div class="count"><span>ชั้น L' + lv + ' · ' + n + ' ช่อง</span>' + (waiting ? '<a href="#" id="waitLink">รอจัดพื้นที่ ' + waiting + ' รายการ ›</a>' : '') + '</div>' +
-    '<div class="slots">' + slots + '</div>';
+    '<div class="slots">' + slots + '</div>' + noPackHtml();
   function showWaiting(e) { e.preventDefault(); S.q = 'รอจัดพื้นที่'; S.scan = null; S.line = 'all'; S.grp = 'all'; setTab('search'); }
   if ($('waitLink')) $('waitLink').onclick = showWaiting;
   if ($('waitTile')) $('waitTile').onclick = showWaiting;
@@ -769,7 +769,29 @@ function renderMap() {
   Array.prototype.forEach.call(document.querySelectorAll('[data-pl]'), function (b) { b.onclick = function () { pick(+b.getAttribute('data-pl')); }; });
   Array.prototype.forEach.call(document.querySelectorAll('[data-lv]'), function (b) { b.onclick = function () { pick(+b.getAttribute('data-lv')); }; });
   Array.prototype.forEach.call(document.querySelectorAll('.slot[data-i]'), function (b) { b.onclick = function () { showDetail(PARTS[+b.getAttribute('data-i')]); }; });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-npk]'), function (b) { b.onclick = function () { showDetail(PARTS[+b.getAttribute('data-npk')]); }; });
 }
+// ท้ายหน้าผัง: Part ในชั้นวางที่ยังไม่มี Packing std (แตะ → หน้ารายละเอียด กด ✏️ แก้ ได้เลย)
+function noPackHtml() {
+  if (!apiUrl()) return '';
+  if (!RF.data) return '<div class="npk"><div class="npk-h">📦 Part ที่ยังไม่มี Packing std</div><div class="small muted">' + (RF.loading ? '⏳ กำลังโหลด…' : 'ยังไม่มีข้อมูล') + '</div></div>';
+  var pk = RF.data.packs || {}, line = S.npkLine || 'all';
+  var all = PARTS.filter(function (p) { return p.loc && !(pk[p.code] && pk[p.code].per > 0); });
+  var lines = {}; all.forEach(function (p) { lines[p.line] = (lines[p.line] || 0) + 1; });
+  var list = all.filter(function (p) { return line === 'all' || String(p.line) === line; }).sort(function (a, b) { return locOrder(a, b); });
+  return '<details class="npk" data-k="npk"' + detOpen('npk', true) + '><summary class="npk-h">📦 Part ที่ยังไม่มี Packing std <b>' + all.length + '</b> / ' + PARTS.filter(function (p) { return p.loc; }).length + ' ช่อง</summary>' +
+    (all.length ? '<div class="filters">' + [['all', 'ทุก Line ' + all.length]].concat(Object.keys(lines).sort().map(function (l) { return [l, 'Line ' + l + ' ' + lines[l]]; })).map(function (c) {
+      return '<button class="fchip' + (line === c[0] ? ' active' : '') + '" data-npkl="' + esc(c[0]) + '">' + esc(c[1]) + '</button>'; }).join('') + '</div>' +
+      '<div class="small muted">แตะรายการ → กด ✏️ แก้ ที่แถว Packing std</div>' +
+      '<div class="npk-list">' + list.map(function (p) {
+        return '<button class="npk-i" data-npk="' + p.i + '"><span class="pk-loc">' + esc(shortLoc(p.loc)) + '</span><b>' + esc(p.code) + '</b>' + (p.spec ? ' <span class="npk-sp">' + esc(p.spec) + '</span>' : '') + '<span class="small">' + esc(p.name) + '</span></button>';
+      }).join('') + '</div>'
+    : '<div class="small muted">🎉 ทุกช่องมี Packing std แล้ว</div>') + '</details>';
+}
+document.addEventListener('click', function (e) {
+  var b = e.target.closest && e.target.closest('[data-npkl]'); if (!b) return;
+  S.npkLine = b.getAttribute('data-npkl'); var y = window.scrollY; renderMap(); window.scrollTo(0, y);
+});
 // สรุป: จำนวนช่อง / Part ทั้งหมด และแยกตาม Line · ชั้น · กลุ่ม (คำนวณจาก js/data.js ทุกครั้ง)
 function summaryHtml() {
   var slots = 0, used = 0, withLoc = 0, waiting = 0, byLine = {}, byGrp = {};
