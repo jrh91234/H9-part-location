@@ -793,3 +793,15 @@ body.tv-on { overflow: hidden; }
 .bd-set{border:1px solid #cbd5e1;background:#fff;border-radius:8px;padding:0 7px;font-size:14px;line-height:22px;cursor:pointer;color:#475569}
 .bd-set:hover{background:#f1f5f9}
 .tv-on .bd-set,.bdtv .bd-set{display:none}
+/* ฟอร์มเติมสต็อค H9 (CK032) */
+.ohf-part{background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:8px 10px;margin:6px 0}
+.ohf-h{font-weight:700;margin:10px 0 4px}
+.ohf-bin{display:flex;gap:8px;align-items:center;justify-content:space-between;border-bottom:1px solid #eef2f7;padding:5px 0}
+.ohf-bin>div{flex:1;min-width:0}
+.ohf-bin input[type=number]{width:110px;padding:6px 8px;font-size:16px;text-align:right}
+.ohf-bin input[type=text]{flex:1;min-width:0;padding:6px 8px;font-size:15px}
+.ohf-row{display:flex;gap:10px;flex-wrap:wrap;margin:8px 0}
+.ohf-row label{flex:1;min-width:140px;display:flex;flex-direction:column;font-size:13px;gap:3px}
+.ohf-row select{padding:7px;font-size:15px}
+#ohSum{margin:6px 0}
+#ohSum .neg,.ohf-part .neg{color:var(--red)}

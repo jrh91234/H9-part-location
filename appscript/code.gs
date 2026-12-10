@@ -48,7 +48,7 @@ const API_ACTIONS = { ping: ping, checkPin: checkPin, renameStockCounter: rename
   getPickStats: getPickStats, getPickDetail: getPickDetail, getPickJobs: getPickJobs, createPickJob: createPickJob, closePickJob: closePickJob,
   getStockSessions: getStockSessions, createStockSession: createStockSession, closeStockSession: closeStockSession, reopenStockSession: reopenStockSession,
   deleteStockSession: deleteStockSession, getStockCounts: getStockCounts, getStockPhoto: getStockPhoto, getStockPhotoLinks: getStockPhotoLinks, checkDrive: checkDrive, addStockCount: addStockCount, deleteStockCount: deleteStockCount, getStockAdopts: getStockAdopts, setStockAdopt: setStockAdopt, getStockSync: getStockSync, getLocStock: getLocStock, transferStockToMap: transferStockToMap,
-  getRefillData: getRefillData, addStockMove: addStockMove, setMinMax: setMinMax, setPack: setPack, syncKdLine: syncKdLine, getOnhandRefill: getOnhandRefill };
+  getRefillData: getRefillData, addStockMove: addStockMove, setMinMax: setMinMax, setPack: setPack, syncKdLine: syncKdLine, getOnhandRefill: getOnhandRefill, saveOhRefill: saveOhRefill };
 // คำสั่งอ่านอย่างเดียว — คำสั่งอื่นที่สำเร็จจะเพิ่มเลขเวอร์ชันข้อมูล (เครื่องอื่นรู้ว่าต้องโหลดใหม่ โดยไม่ต้องอ่านชีททุกครั้ง)
 const READ_ACTION_RE = /^(get|list|find|ping|check)/;
 
@@ -100,6 +100,49 @@ function getOnhandRefill(days, fresh) {
   const res = { rows: out, at: Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyy-MM-dd HH:mm:ss') };
   try { c.put(key, JSON.stringify(res), 30); } catch (e) { /* ใหญ่เกินแคช */ }
   return res;
+}
+
+/** บันทึกรายการ "เติมสต็อค H9 (CK032)" จากหน้า H9 ลงชีต H9Replenish ของ Material Planner โดยตรง (รูปแบบเดียวกับที่ Material Planner บันทึก)
+ *  สถานะ saved = บันทึกแล้ว ยังไม่กด Transfer → ยังต้องไปกด "🚀 กด Transfer เข้า CK032" ใน Material Planner ตามเดิม
+ *  rec: { repId, code, name, spec, qty, unit, shift, staff, note, h9Loc, locs: [{ location, qty, lot, warehouse }] } */
+function saveOhRefill(rec, by) {
+  rec = rec || {};
+  const code = String(rec.code || '').trim(), qty = Number(rec.qty) || 0, staff = String(rec.staff || '').trim();
+  if (!code) throw new Error('ไม่มีรหัส Part');
+  if (!(qty > 0)) throw new Error('จำนวนต้องมากกว่า 0');
+  if (!staff) throw new Error('เลือกผู้ทำรายการ (Warehouse)');
+  const locs = (Array.isArray(rec.locs) ? rec.locs : []).map(function (l) {
+    return { location: String(l.location || '').trim(), qty: Number(l.qty) || 0, lot: String(l.lot || '').trim() };
+  }).filter(function (l) { return l.location && l.qty > 0; });
+  if (!locs.length) throw new Error('เลือก Bin ต้นทางอย่างน้อย 1 ช่อง');
+  let sh;
+  try { sh = SpreadsheetApp.openById(OH_SS_ID).getSheetByName(OH_SHEET); }
+  catch (e) { throw new Error('เปิดชีต Material Planner ไม่ได้ (ต้องแชร์สิทธิ์ Editor ให้บัญชีที่ Deploy Apps Script ของ H9): ' + ((e && e.message) || e)); }
+  if (!sh) throw new Error('ไม่พบชีต ' + OH_SHEET + ' ใน Material Planner');
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const width = sh.getLastColumn(), H = sh.getRange(1, 1, 1, width).getValues()[0].map(function (h) { return String(h || '').trim(); });
+    const iId = H.indexOf('repId');
+    if (iId < 0) throw new Error('หัวตาราง H9Replenish ไม่ตรง (ไม่มี repId)');
+    let repId = String(rec.repId || '').trim();
+    if (repId && sh.getLastRow() > 1) {   // กดซ้ำ/ส่งซ้ำ → ไม่บันทึกซ้ำ
+      const ids = sh.getRange(2, iId + 1, sh.getLastRow() - 1, 1).getValues();
+      for (let i = 0; i < ids.length; i++) if (String(ids[i][0]).trim() === repId) return { ok: true, repId: repId, dup: true };
+    }
+    if (!repId) repId = 'H9R-' + Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyyMMdd') + '-' + Math.floor(10000 + Math.random() * 90000);
+    const now = Utilities.formatDate(new Date(), 'Asia/Bangkok', 'dd/MM/yyyy') + '​ ' + Utilities.formatDate(new Date(), 'Asia/Bangkok', 'HH:mm:ss');
+    const note = String(rec.note || '').trim();
+    const row = {
+      repId: repId, requestDate: now, materialCode: code, materialName: String(rec.name || '').trim(), specification: String(rec.spec || '').trim(),
+      requestQty: qty, unit: String(rec.unit || '').trim() || 'PCS', staffName: staff, staffUsername: 'wh',
+      shift: String(rec.shift || 'A').trim() || 'A', note: (note ? note + ' · ' : '') + 'บันทึกจาก H9 Part Location' + (by ? ' (' + String(by).trim() + ')' : ''), requestedAt: now, status: 'saved',
+      locationsSummary: locs.map(function (l, i) { return '#' + (i + 1) + ': ' + l.location + ' (' + l.qty + ' ' + (String(rec.unit || '').trim() || 'PCS') + ')' + (l.lot ? ' [Lot: ' + l.lot + ']' : ''); }).join(' | '),
+      locationsJson: JSON.stringify(locs), updatedAt: now, kingdeeTransferToWh: 'CK032', kingdeeTransferStatus: 'บันทึกแล้ว (ยังไม่กด Transfer)', deleted: 'FALSE', h9Location: String(rec.h9Loc || '').trim()
+    };
+    sh.appendRow(H.map(function (h) { return h in row ? row[h] : ''; }));
+    try { CacheService.getScriptCache().removeAll(['ohref:45', 'ohref:30', 'ohref:60', 'ohref:90']); } catch (e) { /* */ }
+    return { ok: true, repId: repId };
+  } finally { lock.releaseLock(); }
 }
 
 /** เปิด /exec ในเบราว์เซอร์เพื่อเช็คว่า API ทำงาน */
