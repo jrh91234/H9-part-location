@@ -774,3 +774,16 @@ body.tv-on { overflow: hidden; }
   body[data-tab="usage"] .us-t .pk-loc { font-size: 1.35em; }
   body[data-tab="usage"] #usQ { font-size: clamp(14px, 1vw, 22px); }
 }
+.us-t th.us-sort { cursor: pointer; user-select: none; }
+.us-ar { white-space: nowrap; }
+.us-t th.us-sort:hover { background: #e6edf8; }
+.us-t th.us-sort.on { color: var(--blue); }
+.us-ar { font-size: .85em; opacity: .7; }
+.us-sign { align-items: center; font-size: 14px; white-space: nowrap; }
+.us-t .n .small { white-space: normal; }
+@media (max-width: 520px) {
+  .us-t th, .us-t td { padding: 6px 4px; }
+  .us-t td { font-size: 13px; }
+  .us-t .pk-loc { font-size: 15px; padding: 0 5px; border-left-width: 3px; }
+  .us-t th.us-sort { font-size: 11px; }
+}
