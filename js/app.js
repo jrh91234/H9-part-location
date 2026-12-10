@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261210-0744'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261210-0748'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -2230,7 +2230,7 @@ function kdLineSync() {
     kdLineSync.busy = '';
     store('h9pl_kdline_sent', snap);
     if (moves) { kdLineSync.moves = moves; kdLineSync.at = Date.now(); }
-    if (RF.data && moves) { RF.data.moves = moves; jset('h9pl_refill', { data: RF.data, at: RF.at }); renderRefillIfActive(); renderUsageIfActive(); }
+    if (RF.data && moves) { RF.data.moves = moves; saveRefillCache(); renderRefillIfActive(); renderUsageIfActive(); }
   }, function () { kdLineSync.busy = ''; /* ลองใหม่รอบหน้า */ });
 }
 // ยอด Kingdee ล่าสุดก่อนใช้คำนวณ (หน้าเติมพาร์ท / Dashboard / สรุปการใช้ Part): ถามแค่ไฟล์ต้นทางเปลี่ยนไหม (HEAD) → เปลี่ยนค่อยโหลดใหม่
@@ -2679,6 +2679,14 @@ var WH_API = 'https://script.google.com/macros/s/AKfycby923XbLtP0TxMmKNG1JyhmtZe
 function wkey(s) { return String(s == null ? '' : s).toUpperCase().replace(/[^A-Z0-9]/g, ''); }
 function jget(k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } }
 function jset(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } }
+// แคชข้อมูลเติม (ก้อนใหญ่) ลงเครื่อง: เขียนไม่เกินทุก 5 นาที · เต็มโควตาก็ลบทิ้ง ไม่ให้ค้าง
+var rfSaveT = 0, rfSaveTimer = null;
+function saveRefillCache() {
+  var wait = 300000 - (Date.now() - rfSaveT);
+  if (wait > 0) { if (!rfSaveTimer) rfSaveTimer = setTimeout(function () { rfSaveTimer = null; saveRefillCache(); }, wait); return; }
+  rfSaveT = Date.now();
+  if (!jset('h9pl_refill', { data: RF.data, at: RF.at })) { try { localStorage.removeItem('h9pl_refill'); } catch (e) { /* */ } }
+}
 var WHB = jget('h9pl_whbom');   // { at, models: { รุ่น: [[level, comp, desc, qty, unit], ...] } }
 var WHIMG = jget('h9pl_whimg'); // { at, img: { wkey(partNo): [fileId, ...] } }
 var PK = jget('h9pl_pick') || { model: '', qty: 1, done: {} };
@@ -3487,9 +3495,15 @@ function bcTime(v) {
 }
 function loadBarcodeLog() {
   if (BC.loading) return BC.loading;
+  // หลายหน้าเรียกพร้อมกัน (ใช้ Part / เติม / บอร์ด) → ดึงซ้ำไม่เกินทุก 60 วินาที
+  if (BC.jobs && BC.at && Date.now() - BC.at < 60000) return Promise.resolve();
   BC.loading = fetch(BC_LOG_URL + '&_t=' + Date.now()).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }).then(function (t) {
     if (/^\s*</.test(t)) throw new Error('ชีท barcode record ไม่ได้เปิดให้อ่าน');
-    var rows = parseCsv(t), h = (rows[0] || []).map(function (x) { return String(x).trim().toLowerCase(); });
+    // ไฟล์สแกนสะสมโตขึ้นเรื่อย ๆ: ถ้าเนื้อหาเหมือนรอบก่อน ไม่ต้อง parse ใหม่ (งานหนักสุดของจอ TV)
+    var sig = t.length + '|' + t.slice(-300);
+    if (BC.jobs && BC.sig === sig) { BC.at = Date.now(); BC.err = ''; BC.loading = null; return; }
+    BC.sig = sig;
+    var rows = parseCsv(t); t = null; var h = (rows[0] || []).map(function (x) { return String(x).trim().toLowerCase(); });
     var ci = function (n) { return h.indexOf(n); }, cT = ci('date/time'), cJ = ci('job order'), cM = ci('model'), cS = ci('status'), cL = ci('line');
     if (cT < 0) cT = 0; if (cJ < 0) cJ = 1; if (cM < 0) cM = 2; if (cS < 0) cS = 4;
     var J = {};
@@ -3518,7 +3532,7 @@ function loadRefill(force) {
     RF.data = res[0]; RF.at = Date.now(); RF.err = ''; RF.loading = false;
     if (RF.data && kdLineSync.moves && kdLineSync.at > t0) RF.data.moves = kdLineSync.moves;   // ยอดโอนเข้าที่เพิ่งส่งระหว่างโหลด ใหม่กว่า
     if (RF.data && RF.data.stock) { setLocStock(RF.data.stock); loadWsBase(RF.data.stock); }
-    jset('h9pl_refill', { data: RF.data, at: RF.at });
+    saveRefillCache();
     renderRefillIfActive();
   }, function (e) {
     RF.loading = false; RF.err = e.network ? 'ออฟไลน์ — แสดงข้อมูลล่าสุดในเครื่อง' : (e.message || String(e)); renderRefillIfActive();
@@ -3909,7 +3923,7 @@ function openRefillItem(r) {
     if (!n || isNaN(n) || (type === 'refill' && n < 0)) { $('rfMsg').innerHTML = '<div class="ck-res err"><div class="h">❌ ใส่จำนวนให้ถูกต้อง</div></div>'; return; }
     btn.disabled = true;
     api('addStockMove', userName(), { type: type, code: r.code, qty: n, loc: r.locs[0] || '', note: $('rfNote').value.trim() }).then(function (moves) {
-      if (RF.data) RF.data.moves = moves; jset('h9pl_refill', { data: RF.data, at: RF.at });
+      if (RF.data) RF.data.moves = moves; saveRefillCache();
       closeModal(); renderRefillIfActive(); window.scrollTo(0, y); beep(true);
       toast((type === 'adjust' ? '± ปรับยอด ' : '➕ เติม ') + r.code + ' ' + fmtQ(n) + ' ' + r.unit);
     }, function (e) { btn.disabled = false; $('rfMsg').innerHTML = '<div class="ck-res err"><div class="h">❌ บันทึกไม่ได้: ' + esc(e.network ? 'ไม่มีเน็ต' : e.message) + '</div></div>'; });
@@ -3919,7 +3933,7 @@ function openRefillItem(r) {
     if (!(v > 0)) { $('rfMsg').innerHTML = '<div class="ck-res err"><div class="h">❌ Packing ต้องมากกว่า 0</div></div>'; return; }
     btn.disabled = true;
     api('setPack', userName(), r.code, v).then(function (packs) {
-      if (RF.data) RF.data.packs = packs; jset('h9pl_refill', { data: RF.data, at: RF.at });
+      if (RF.data) RF.data.packs = packs; saveRefillCache();
       closeModal(); renderRefillIfActive(); window.scrollTo(0, y); toast('📦 Packing ' + r.code + ' = ' + fmtQ(v) + ' ' + r.unit);
     }, function (e) { btn.disabled = false; $('rfMsg').innerHTML = '<div class="ck-res err"><div class="h">❌ บันทึกไม่ได้: ' + esc(e.network ? 'ไม่มีเน็ต' : e.message) + '</div></div>'; });
   };
@@ -3928,7 +3942,7 @@ function openRefillItem(r) {
     if (mn !== '' && mx !== '' && Number(mx) < Number(mn)) { $('rfMsg').innerHTML = '<div class="ck-res err"><div class="h">❌ Max ต้องไม่น้อยกว่า Min</div></div>'; return; }
     btn.disabled = true;
     api('setMinMax', userName(), r.code, mn, mx).then(function (mm) {
-      if (RF.data) RF.data.minmax = mm; jset('h9pl_refill', { data: RF.data, at: RF.at });
+      if (RF.data) RF.data.minmax = mm; saveRefillCache();
       closeModal(); renderRefillIfActive(); window.scrollTo(0, y); toast('⚙ ตั้ง Min/Max ' + r.code + ' แล้ว');
     }, function (e) { btn.disabled = false; $('rfMsg').innerHTML = '<div class="ck-res err"><div class="h">❌ บันทึกไม่ได้: ' + esc(e.network ? 'ไม่มีเน็ต' : e.message) + '</div></div>'; });
   };
@@ -4037,7 +4051,7 @@ function renderUsage() {
   var lbl = { today: 'วันนี้', yday: 'เมื่อวาน', '7d': '7 วัน', month: 'เดือนนี้', custom: 'เลือกวัน' };
   var rangeTxt = usYmd(C.R[0]) === usYmd(C.R[1] - 1) ? usYmd(C.R[0]) : usYmd(C.R[0]) + ' ถึง ' + usYmd(C.R[1] - 1);
   var nb = Object.keys(C.noBom);
-  $('main').innerHTML = '<div class="us">' +
+  var usHtml = '<div class="us">' +
     '<div class="bd-head"><b>📉 สรุปการใช้ Part — ไลน์ผลิต H9</b><span class="small muted">' + esc(rangeTxt) + (BC.at ? ' · ยอดผลิต ' + esc(fmtTime(BC.at)) : '') + (US.loading || BC.loading ? ' · ⏳' : '') + '</span>' +
       '<span class="bd-tools"><button class="btn sm" id="usXl">⬇ Excel</button><button class="btn sm" id="usRe">🔄</button><button class="btn sm" id="usFull" title="เต็มจอ (ซ่อนแถบเบราว์เซอร์)">⛶ เต็มจอ</button></span></div>' +
     (BC.err ? '<div class="msg warn small">' + esc(BC.err) + '</div>' : '') +
@@ -4076,6 +4090,10 @@ function renderUsage() {
         : '<div class="muted">' + (C.units ? 'ไม่พบ Part' : 'ไม่มียอดผลิตในช่วงนี้') + '</div>')) +
     '<div class="small muted" style="margin-top:8px">ใช้ไป = จำนวนที่สแกน OK ในระบบ Barcode (Job-order-tracking) × จำนวนต่อชิ้นใน BOM · On-hand เติม = ยอดที่คลังขอเติม H9 (CK032) ใน Material Planner (นับตามเวลาขอ ไม่รวมที่ยกเลิก) · Kingdee เติม = ยอดใน H9组装-线边库 ที่เพิ่มขึ้นระหว่างรอบซิงก์ (โอนเข้า) · ต่าง = On-hand เติม − ใช้ไป (ไม่รวมรายการที่โอนไม่ได้ · ติดลบ = เติมน้อยกว่าที่ใช้)</div>' +
   '</div>';
+  // จอ TV เปิดค้างทั้งวัน: ถ้าหน้าตาไม่เปลี่ยนจากรอบก่อน ไม่ต้องสร้าง DOM ใหม่ (ลด CPU/หน่วยความจำ)
+  var mainEl = $('main');
+  if (mainEl._usHtml === usHtml && mainEl.querySelector('.us')) return;
+  mainEl.innerHTML = usHtml; mainEl._usHtml = usHtml;
   function save() { var o = {}; ['p', 'from', 'to', 'line', 'view', 'q', 'sign', 'sort', 'dir'].forEach(function (k) { o[k] = US[k]; }); jset('h9pl_usage', o); }
   Array.prototype.forEach.call(document.querySelectorAll('[data-ussg]'), function (b) { b.onclick = function () { US.sign = b.getAttribute('data-ussg'); save(); renderUsage(); }; });
   Array.prototype.forEach.call(document.querySelectorAll('[data-uss]'), function (b) { b.onclick = function () {
@@ -5512,5 +5530,18 @@ function renderTv() {
 }
 if (/[?&]tv=1/.test(location.search)) setTimeout(function () { setTab('stock'); openTv(); }, 600);
 setInterval(checkUpdate, 5 * 60 * 1000);
+// จอ TV เปิดค้างหลายวัน → หน่วยความจำของเบราว์เซอร์สะสม: โหลดหน้าใหม่วันละครั้งช่วงตี 3–4
+// เฉพาะตอนไม่มีใครใช้ (ไม่แตะจอ 15 นาที · ไม่มีหน้าต่างเปิด · ไม่ได้กรอกค้าง) และเปิดมาแล้วเกิน 12 ชม.
+// โหมดทีวีของบอร์ด (#boardtv) และสต๊อก (?tv=1) กลับเข้าโหมดเดิมเองหลังโหลด · ถ้าเปิดเต็มจอเบราว์เซอร์อยู่จะไม่โหลด (กลับเต็มจอเองไม่ได้)
+var PAGE_T0 = Date.now(), LAST_ACT = Date.now();
+['pointerdown', 'keydown', 'touchstart'].forEach(function (ev) { document.addEventListener(ev, function () { LAST_ACT = Date.now(); }, { passive: true, capture: true }); });
+setInterval(function () {
+  var h = new Date().getHours(), now = Date.now();
+  if (h !== 3 || now - PAGE_T0 < 12 * 3600000 || now - LAST_ACT < 15 * 60000) return;
+  if (document.fullscreenElement || !$('modal').classList.contains('hidden')) return;
+  if (typeof stkDirty === 'function' && stkDirty()) return;
+  if (document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) return;
+  location.reload();
+}, 10 * 60000);
 checkUpdate();
 })();
