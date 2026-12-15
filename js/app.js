@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261210-1347'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261215-0939'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -627,7 +627,7 @@ function rackFramed(cellFn, opts) {
 }
 function rackHtml(mark, clickable) {
   var mlv = mark ? +(mark.match(/L(\d+)-/) || [])[1] : 0;
-  return rackFramed(function (lv, c, loc) { var p = byLoc[loc]; return { cls: (p ? lnCls(p) : '') + (loc === mark ? ' on' : '') }; }, { clickable: clickable, markLv: mlv });
+  return rackFramed(function (lv, c, loc) { var p = byLoc[loc]; return { cls: (p ? lnCls(p) : '') + (loc === mark ? ' on' : '') + (slotMix(loc) ? ' mix' : '') }; }, { clickable: clickable, markLv: mlv });
 }
 
 function showDetail(p) {
@@ -750,7 +750,7 @@ function renderMap() {
   for (var c = 1; c <= n; c++) {
     var loc = 'H9-L' + lv + '-' + ('0' + c).slice(-2), p = byLoc[loc];
     slots += p
-      ? '<button class="slot ' + lnCls(p) + (loc === S.mark ? ' on' : '') + '" data-i="' + p.i + '" id="s-' + loc + '"><div class="no">' + esc(p.short) + '</div><div class="c">' + esc(p.code) + '</div><div class="n">' + esc(p.name) + '</div>' + mapQtyHtml(loc, p) + '</button>'
+      ? '<button class="slot ' + lnCls(p) + (loc === S.mark ? ' on' : '') + (slotMix(loc) ? ' mix' : '') + '" data-i="' + p.i + '" id="s-' + loc + '"><div class="no">' + esc(p.short) + mixBadge(loc) + '</div><div class="c">' + esc(p.code) + '</div><div class="n">' + esc(p.name) + '</div>' + mapQtyHtml(loc, p) + '</button>'
       : '<div class="slot empty"><div class="no">' + esc(loc.replace(/^H9-/, '')) + '</div><div class="n">ว่าง</div></div>';
   }
   var waiting = PARTS.filter(function (p) { return !p.loc; }).length;
@@ -2190,6 +2190,19 @@ function kdLocQty(loc, code) {
   (L || []).forEach(function (r) { if ((!code || r[6] === code) && kdUsable(r)) t += Number(r[1]) || 0; });
   return KD.snap ? t : '';
 }
+// ช่องปน: ใน Kingdee ช่องนี้มีหลาย Material code หรือหลาย Spec (รวม Part ในผัง) → null ถ้าไม่ปน
+function slotMix(loc) {
+  if (!loc || !KD.snap) return null;
+  var p = byLoc[loc], codes = {}, specs = {};
+  if (p) codes[p.code] = 1;
+  (KD.locRows && KD.locRows[loc] || []).forEach(function (r) { if (kdUsable(r)) codes[r[6]] = 1; });
+  var cl = Object.keys(codes);
+  cl.forEach(function (c) { var sp = partSpec(c, byCode[c]); if (sp) specs[String(sp).trim().toUpperCase()] = sp; });
+  var sl = Object.keys(specs).map(function (k) { return specs[k]; });
+  return cl.length > 1 || sl.length > 1 ? { codes: cl, specs: sl } : null;
+}
+function mixTitle(m) { return 'ช่องนี้ใน Kingdee มี ' + m.codes.length + ' Material code' + (m.specs.length > 1 ? ' / ' + m.specs.length + ' Spec' : '') + ': ' + m.codes.join(', '); }
+function mixBadge(loc) { var m = slotMix(loc); return m ? '<span class="mix-bang" title="' + esc(mixTitle(m)) + '">!</span>' : ''; }
 // แถว Kingdee ทั้งหมดแยกตามช่อง (คำนวณใหม่เมื่อโหลดยอด) · แถว: [lot, qty, unit, warehouse, storage, status, code]
 function kdIndexLocs() {
   var L = {};
@@ -2406,10 +2419,11 @@ function kdDetailInner(p) {
   rows.forEach(function (r) { var l = kdLoc(r[4]); if (l && kdUsable(r)) kdLocs[l] = (kdLocs[l] || 0) + r[1]; });
   var elsewhere = Object.keys(kdLocs).filter(function (l) { return l !== p.loc; });
   var others = p.loc ? (KD.locRows && KD.locRows[p.loc] || []).filter(function (r) { return r[6] !== p.code && kdUsable(r); }) : [];
-  var cmp = p.loc ? '<div class="kd-cmp">' +
+  var mix = p.loc ? slotMix(p.loc) : null;
+  var cmp = p.loc ? '<div class="kd-cmp' + (mix ? ' mix' : '') + '">' +
       (kdLocs[p.loc] ? '✅ Kingdee ช่อง <b>' + esc(shortLoc(p.loc)) + '</b> มี <b>' + kdFmt(here) + '</b> ' + esc(s.unit) : '⚠️ Kingdee ไม่มี Part นี้ในช่อง <b>' + esc(shortLoc(p.loc)) + '</b>') +
       (elsewhere.length ? '<div>⚠️ Kingdee เก็บไว้ช่องอื่น: ' + elsewhere.map(function (l) { return '<b>' + esc(shortLoc(l)) + '</b> ' + kdFmt(kdLocs[l]); }).join(' · ') + '</div>' : '') +
-      (others.length ? '<div>⚠️ ช่องนี้ใน Kingdee มี Part อื่น: ' + others.map(function (r) { return '<b>' + esc(r[6]) + '</b> ' + kdFmt(r[1]); }).join(' · ') + '</div>' : '') +
+      (others.length ? '<div class="kd-mix"><span class="mix-bang">!</span> ช่องนี้ใน Kingdee มีหลาย Material code' + (mix && mix.specs.length > 1 ? ' / หลาย Spec' : '') + ': ' + others.map(function (r) { return '<b>' + esc(r[6]) + '</b>' + specTag(r[6], byCode[r[6]]) + ' ' + kdFmt(r[1]); }).join(' · ') + '</div>' : '') +
     '</div>' : '';
   var head = '<div class="kd-h">📊 ยอด Kingdee <span class="muted small">ณ ' + esc(kdWhen(KD.snap)) + '</span></div>';
   if (!rows.length) return head + cmp + '<div class="small muted">ไม่มียอดคงคลังใน Kingdee</div>';
@@ -3721,7 +3735,7 @@ function refillRowHtml(r) {
   var name = r.p ? r.p.name : extraName(r.code), stl = { low: '🔴 ต้องเติม', plan: '🟠 ไม่พอตามแผน', ok: '🟢 พอ' }[r.st];
   var kdLag = r.kd != null ? r3(r.kd - r.onhand) : null;
   return '<div class="rf-row ' + r.st + '" data-rf="' + esc(r.code) + '">' +
-    '<div class="rf-top">' + r.locs.map(function (l) { return '<span class="pk-loc">' + esc(shortLoc(l)) + '</span>'; }).join('') +
+    '<div class="rf-top">' + r.locs.map(function (l) { return '<span class="pk-loc">' + esc(shortLoc(l)) + mixBadge(l) + '</span>'; }).join('') +
       '<span class="rf-st">' + stl + (r.packWait ? ' <small class="muted">· รอครบแพ็ค (ใช้ไป ' + esc(fmtQ(r.packWait)) + '/' + esc(fmtQ(r.pack)) + ')</small>' : '') + '</span>' + (r.fill ? '<span class="rf-fill">เติม ' + esc(fmtQ(r.fill)) + ' <small>' + esc(r.unit) + (r.packs ? ' (' + esc(rfPackTxt(r)) + ')' : '') + '</small></span>' : '') + '</div>' +
     '<div class="rf-mid">' + (r.p ? imgTag(partImgId(r.p), 120, 'pk-img') : '') + '<div><b>' + esc(r.code) + '</b>' + specTag(r.code, r.p) + ' · ' + esc(name) +
       '<div class="rf-nums"><span>ใช้ไป <b>' + esc(fmtQ(r.used)) + '</b></span>' +
@@ -3794,7 +3808,7 @@ function bdCardHtml(r) {
   var name = r.p ? r.p.name : extraName(r.code), cap = r.max != null ? r.max : r.min != null ? r.min * 2 : 0;
   var pct = cap ? Math.max(0, Math.min(100, Math.round(r.onhand / cap * 100))) : null;
   return '<div class="bd-card ' + r.st + (BD.fresh[r.code] ? ' fresh' : '') + '" data-bd="' + esc(r.code) + '">' +
-    '<div class="bd-ct">' + (r.locs.length ? r.locs.map(function (l) { return '<span class="bd-loc">' + esc(shortLoc(l)) + '</span>'; }).join('') : '<span class="bd-loc">–</span>') +
+    '<div class="bd-ct">' + (r.locs.length ? r.locs.map(function (l) { return '<span class="bd-loc">' + esc(shortLoc(l)) + mixBadge(l) + '</span>'; }).join('') : '<span class="bd-loc">–</span>') +
       (BD.fresh[r.code] ? '<span class="bd-new">🆕 ใหม่</span>' : '') + '<button class="bd-set" data-bdset="' + esc(r.code) + '" title="บันทึกเติม/ปรับยอด · Min/Max · Packing">⚙</button>' +
       (r.fill ? '<span class="bd-fill">เติม <b>' + esc(fmtQ(r.fill)) + '</b><small>' + esc(r.unit) + '</small>' + (r.packs ? '<em class="bd-pk">📦 ' + esc(rfPackTxt(r)) + '</em>' : '') + '</span>' : '<span class="bd-ok">พอ' + (r.packWait ? ' <small>· รอครบแพ็ค ' + esc(fmtQ(r.packWait)) + '/' + esc(fmtQ(r.pack)) + '</small>' : '') + '</span>') + '</div>' +
     '<div class="bd-cm">' + (r.p ? imgTag(partImgId(r.p), 120, 'bd-img') : '') + '<div><b>' + esc(r.code) + '</b>' + specTag(r.code, r.p) + '<div class="small">' + esc(name) + '</div>' +

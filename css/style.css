@@ -825,3 +825,8 @@ body.tv-on { overflow: hidden; }
   .us-t th, .us-t td { padding: 6px 5px; font-size: 13px; }
   .us-t td .small { font-size: 11px; }
 }
+/* ช่องปน: Kingdee มีหลาย Material code / หลาย Spec ในช่องเดียว */
+.mix-bang { display:inline-flex; align-items:center; justify-content:center; width:16px; height:16px; margin-left:4px; border-radius:50%; background:#dc2626; color:#fff; font-weight:800; font-size:11px; line-height:1; vertical-align:middle; flex:none; }
+.slot.mix { box-shadow: inset 0 0 0 2px #dc2626; }
+.rc.mix { outline:2px solid #dc2626; outline-offset:-2px; }
+.kd-cmp.mix .kd-mix { color:#b91c1c; font-weight:600; }
