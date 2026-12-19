@@ -1,7 +1,7 @@
 // H9 Part Location — ค้นหา/สแกน ว่ารหัส Part อยู่ Location ไหน (ข้อมูลจาก js/data.js)
 (function () {
 'use strict';
-var APP_VERSION = '20261215-0939'; // ตั้งโดย tools/bump-version.py
+var APP_VERSION = '20261219-0538'; // ตั้งโดย tools/bump-version.py
 
 var PARTS = window.PARTS || [], LEVELS = window.LEVELS || {};
 // ช่องที่มีในไฟล์ Excel แต่ชั้นวางจริงไม่มี (ล็อก 8 แถวหลัง: L5-36…40) → ตัดออก · Part ที่เคยอยู่ช่องนั้นไป "รอจัดพื้นที่"
@@ -1436,6 +1436,20 @@ function parseWarehouseQr(text) {
   var t = String(text || '').replace(/[\r\n\t]+/g, '').trim(), parts = t.split('*');
   if (parts.length < 2 || !/^[A-Z0-9][A-Z0-9\-\/.]{2,39}$/i.test(parts[0].trim())) return null;
   return { code: parts[0].trim().toUpperCase(), lot: (parts[1] || '').trim(), qty: (parts[2] || '').trim(), pkg: (parts[3] || '').trim() };
+}
+// QR ป้ายกล่องซ้ำ: เทียบข้อความทั้งป้าย (รหัส*Lot*จำนวน*…) ไม่สนช่องว่าง/ตัวพิมพ์
+function qrKey(text) { return String(text || '').replace(/\s+/g, '').toUpperCase(); }
+function qrDupNote() {
+  return '<div class="qr-dup-note">⚠️ <b>หมายเหตุ:</b> ถ้าสแกน <b>QR Code ซ้ำ</b> (ป้ายเดิมที่สแกนไปแล้ว) ระบบจะไม่บวกยอดให้ทันที แต่จะถามก่อน — ถ้าเลือก <b>➕ บันทึกซ้ำ</b> จะบวกยอดชุดที่ซ้ำเข้าไปได้ (ใช้เมื่อเป็นคนละกล่องแต่ป้ายเหมือนกัน)</div>';
+}
+// ถามเมื่อสแกน QR ซ้ำ: ข้าม (ไม่บวก) หรือ บันทึกซ้ำ (บวกชุดที่ซ้ำเข้าไป) · onSkip = ทำหลังกดข้าม
+function qrDupAsk(wq, label, onAdd, onSkip) {
+  openModal('<h3>⚠️ QR Code ซ้ำ</h3>' +
+    '<div class="ck-res warn"><div class="h">ป้ายนี้สแกนไปแล้ว</div>' + esc(label) + '<br>Lot <b>' + esc(wq.lot || '-') + '</b> · จำนวน <b>' + esc(fmtQ(Number(wq.qty) || 0)) + '</b></div>' +
+    '<p class="small">หมายเหตุ: QR Code ซ้ำ — ถ้าเป็น<b>กล่องเดิม</b>ให้กด <b>ข้าม</b> · ถ้าเป็น<b>คนละกล่องแต่ป้ายเหมือนกัน</b> เลือก <b>➕ บันทึกซ้ำ</b> เพื่อบวกยอดชุดที่ซ้ำเข้าไป</p>' +
+    '<div class="actions"><button class="btn" id="qdSkip">ข้าม (ไม่บวก)</button><button class="btn primary" id="qdAdd">➕ บันทึกซ้ำ +' + esc(fmtQ(Number(wq.qty) || 0)) + '</button></div>');
+  $('qdSkip').onclick = function () { closeModal(); if (onSkip) onSkip(); else if (S.tab === 'stock') renderStock(); };
+  $('qdAdd').onclick = function () { closeModal(); onAdd(); };
 }
 // เดารหัส Part จากข้อความที่สแกน: ป้าย Warehouse → ส่วนแรก · อื่นๆ → คำที่ยาวที่สุดที่เป็นตัวอักษร/ตัวเลข (ชอบรหัสที่มีใน BOM)
 function guessCode(text) {
@@ -3555,6 +3569,7 @@ function pickCamStatus() {
 var BC_LOG_URL = 'https://docs.google.com/spreadsheets/d/1OX5aKM-TuJPJIT_7v3Lq5WcvixxUo3ppt0c17Wqz8iE/export?format=csv&gid=0';
 var BC = { jobs: null, at: 0, err: '', loading: null };   // jobs: { 'JOB|MODEL': { job, model, ts: [เวลาสแกน OK เรียงน้อย→มาก] } }
 var RF = jget('h9pl_refill') || { data: null };
+var RF_SEEN = { code: '', list: [] };   // ป้ายกล่องที่สแกนแล้วในหน้าต่างเติม (เตือน QR ซ้ำ)
 RF.loading = false; RF.err = '';
 // วันที่ใน Log: "D/M/พ.ศ. H:M:S" (เวลาไทย)
 function bcTime(v) {
@@ -4062,7 +4077,7 @@ function openRefillItem(r) {
     '<div class="pkq"><label for="rfQty" id="rfQtyL">จำนวนที่เติม (' + esc(r.unit) + ')</label><div class="pkq-in"><button type="button" class="btn" id="rfMinus">−' + (r.pack ? esc(fmtQ(r.pack)) : '') + '</button>' +
       '<input id="rfQty" type="number" inputmode="decimal" step="any" value="' + esc(r.fill ? fmtQ(r.fill) : '') + '"><button type="button" class="btn" id="rfPlus">+' + (r.pack ? esc(fmtQ(r.pack)) : '') + '</button>' +
       '<button type="button" class="btn" id="rfCam">📷 ป้ายกล่อง</button></div></div>' +
-    '<input id="rfNote" class="ed-note" type="text" maxlength="150" placeholder="หมายเหตุ (ไม่บังคับ)">' +
+    '<input id="rfNote" class="ed-note" type="text" maxlength="150" placeholder="หมายเหตุ (ไม่บังคับ)">' + qrDupNote() +
     '<div id="rfMsg"></div>' +
     '<div class="actions"><button class="btn" id="rfNo">ปิด</button><button class="btn ck-yes" id="rfOk">💾 บันทึก</button></div>' +
     '<h4 style="margin:14px 0 4px">⚙ จุดสั่งเติม</h4><div class="rf-mm"><label>Min <input id="rfMin" type="number" inputmode="decimal" min="0" step="any" value="' + (r.min != null ? esc(fmtQ(r.min)) : '') + '"></label>' +
@@ -4087,16 +4102,26 @@ function openRefillItem(r) {
   $('rfOhGo').onclick = function () { openOhForm(r); };
   $('rfCam').onclick = function () {
     var note = $('rfNote').value, sum = Number($('rfQty').value) || 0;
+    if (!sum || RF_SEEN.code !== r.code) RF_SEEN = { code: r.code, list: [] };   // เริ่มรวมยอดใหม่ → ล้างป้ายที่จำไว้
     openCameraScanner(function (text) {
       var wq = parseWarehouseQr(text), rr = resolveScan(wq ? wq.code : text), ok = rr && rr.parts.some(function (p) { return p.code === r.code; });
-      openRefillItem(r); $('rfNote').value = note;
+      function back() { openRefillItem(r); $('rfNote').value = note; }
+      function add() { back(); RF_SEEN.list.push(qrKey(text)); $('rfQty').value = fmtQ(sum + (wq && wq.qty ? Number(wq.qty) || 0 : 0)); beep(true); }
+      if (ok && wq && wq.qty && RF_SEEN.list.indexOf(qrKey(text)) >= 0) {
+        beep(false);
+        qrDupAsk(wq, r.code, add, function () { back(); $('rfQty').value = sum ? fmtQ(sum) : ''; $('rfMsg').innerHTML = '<div class="small muted">ข้ามป้ายที่ซ้ำ — ยอดไม่เปลี่ยน</div>'; });
+        return;
+      }
+      back();
       if (!ok) { $('rfQty').value = sum ? fmtQ(sum) : ''; $('rfMsg').innerHTML = '<div class="ck-res err"><div class="h">❌ ป้ายนี้ไม่ใช่ ' + esc(r.code) + '</div></div>'; beep(false); return; }
+      if (wq && wq.qty) RF_SEEN.list.push(qrKey(text));
       $('rfQty').value = fmtQ(sum + (wq && wq.qty ? Number(wq.qty) || 0 : 0)); beep(true);
       if (!(wq && wq.qty)) $('rfMsg').innerHTML = '<div class="small muted">ป้ายนี้ไม่มีจำนวน — ใส่จำนวนเอง</div>';
     }, { title: 'สแกนป้ายกล่องที่เติม — ' + r.code });
   };
   $('rfOk').onclick = function () {
     var n = Number($('rfQty').value), btn = this;
+    RF_SEEN = { code: '', list: [] };
     if (!n || isNaN(n) || (type === 'refill' && n < 0)) { $('rfMsg').innerHTML = '<div class="ck-res err"><div class="h">❌ ใส่จำนวนให้ถูกต้อง</div></div>'; return; }
     btn.disabled = true;
     api('addStockMove', userName(), { type: type, code: r.code, qty: n, loc: r.locs[0] || '', note: $('rfNote').value.trim() }).then(function (moves) {
@@ -4876,13 +4901,13 @@ function stkScan(text) {
   var sameSlot = STK.cur === p.loc;
   STK.cur = p.loc; saveStk();
   if (wq && wq.qty && !isNaN(Number(wq.qty))) {
-    var addQ = Number(wq.qty);
-    var curQ = sameSlot && STKS.draft && STKS.draft.loc === p.loc ? Number(STKS.draft.qty || 0) : 0;
-    var newQ = Math.round((curQ + addQ) * 1000) / 1000;
-    var calc = (sameSlot && STKS.draft && STKS.draft.calc ? STKS.draft.calc + '+' : '') + wq.qty;
-    STKS.draft = { loc: p.loc, qty: String(newQ), calc: calc };
-    if (STKS.form && STKS.form.loc === p.loc && STKS.form.v) { STKS.form.v.stkQty = String(newQ); STKS.form.v.stkNote = calc; STKS.form.empty = false; }
-    toast('+' + wq.qty + ' จากป้ายกล่อง → รวม ' + fmtQ(newQ));
+    var key = qrKey(t), cont = sameSlot && STKS.draft && STKS.draft.loc === p.loc;
+    if (cont && (STKS.draft.seen || []).indexOf(key) >= 0) {   // ป้ายกล่องนี้สแกนไปแล้วในช่องนี้
+      beep(false);
+      qrDupAsk(wq, p.code + ' · ' + shortLoc(p.loc), function () { stkAddBox(p, wq, key, true); });
+      return 'err';
+    }
+    stkAddBox(p, wq, key, cont);
   } else if (!sameSlot) {
     STKS.draft = null;
   }
@@ -4891,6 +4916,17 @@ function stkScan(text) {
   return 'ok';
 }
 
+
+// บวกยอดจากป้ายกล่อง Warehouse เข้ายอดนับของช่อง (จำป้ายที่สแกนแล้ว เพื่อเตือน QR ซ้ำ)
+function stkAddBox(p, wq, key, cont) {
+  var d = cont && STKS.draft && STKS.draft.loc === p.loc ? STKS.draft : null;
+  var newQ = Math.round(((d ? Number(d.qty || 0) : 0) + Number(wq.qty)) * 1000) / 1000;
+  var calc = (d && d.calc ? d.calc + '+' : '') + wq.qty;
+  STKS.draft = { loc: p.loc, qty: String(newQ), calc: calc, seen: (d && d.seen || []).concat([key]) };
+  if (STKS.form && STKS.form.loc === p.loc && STKS.form.v) { STKS.form.v.stkQty = String(newQ); STKS.form.v.stkNote = calc; STKS.form.empty = false; }
+  saveStk(); toast('+' + wq.qty + ' จากป้ายกล่อง → รวม ' + fmtQ(newQ));
+  if (S.tab === 'stock' && $('modal').classList.contains('hidden')) renderStock();
+}
 
 function stockSessionSelect() {
   if (!STK_SESS.length) return '<span class="small muted">ยังไม่มีรอบนับสต๊อก</span>';
@@ -5302,7 +5338,7 @@ function renderStock() {
       '<span>✅ ' + st.ok + '</span><span>1️⃣ ' + st.one + '</span><span>⚠️ ' + st.diff + '</span><span>⬜ ' + st.none + '</span></div></div>' +
     '<div class="search ck-search"><div class="search-wrap"><input id="stkq" type="text" enterkeyhint="go" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="สแกน Part / พิมพ์ช่อง เช่น L3-05"></div>' +
       '<button class="scan-btn" id="stkCam">📷 สแกน</button></div>' +
-    '<div class="np-sug ck-sug" id="stkSug"></div>' +
+    '<div class="np-sug ck-sug" id="stkSug"></div>' + qrDupNote() +
     cardHtml +
     '<div class="legend"><span><i style="background:var(--green)"></i>ตรงกัน (จบ)</span><span><i style="background:var(--blue)"></i>ครั้งที่ 1</span>' +
       '<span><i style="background:#e67e22"></i>นับ 2 ไม่ตรง → รอนับ 3</span><span><i style="background:var(--red)"></i>นับ 3 แล้วยังไม่ตรง</span><span><i style="background:#8a4fd6"></i>ครั้งที่ 4+</span><span><i style="background:var(--line)"></i>ยังไม่นับ</span></div>' +
